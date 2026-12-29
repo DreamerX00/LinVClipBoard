@@ -4,6 +4,64 @@ All notable changes to this project are documented here. Versions follow
 [SemVer](https://semver.org/); release artifacts are published on the
 [Releases](https://github.com/DreamerX00/LinVClipBoard/releases) page.
 
+## [3.4.0] - 2026-12-29
+
+### 🪟 Windows
+
+- **The history shows up.** The named-pipe reader took whatever a single `read` returned as the whole message, so every reply larger than one pipe buffer was truncated and failed to parse — the window opened and stayed empty. Messages are now read to their declared length on every platform.
+- **`Win+V` opens LinVClipBoard.** Windows reserves that combination and refuses a normal hotkey registration for it, so the app installs a low-level keyboard hook that swallows the `V` before the shell sees it (and keeps the Start menu from opening when Win is released). It is the default shortcut on Windows; existing installs still on the old default `Ctrl+/` are migrated once. Limitation: while a window running as administrator has focus, Windows hides key presses from normal programs and the built-in panel opens.
+- **Screenshots and images are captured and can be pasted back.** Image capture and image paste were stubs ("not yet implemented"). The Windows daemon now runs the same capture and paste code as Linux: text, HTML (with a plain-text alternative), copied files and images.
+- **Picking an item pastes it.** The overlay remembers which window had focus, gives it focus back and sends `Ctrl+V` (virtual-key based, so it works on non-Latin keyboard layouts).
+- **No console window.** `clipd.exe` is a GUI-subsystem program in release builds and is started without a console; it logs to `%LOCALAPPDATA%\LinVClipBoard\logs\clipd.log`.
+- **Event-driven capture.** The monitor reads the clipboard only when the clipboard sequence number changes instead of polling the text every 300 ms, records the source application, honours the app blacklist, and skips content that password managers mark as private (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`).
+- **Autostart starts the app, not just the daemon.** The Run entry now launches `linvclip-ui.exe --hidden`, so `Win+V` works after a reboot; old `clipd.exe` entries are rewritten by the installer. Quitting from the tray also stops the daemon.
+- The app starts the daemon itself, waits for it, shows a "daemon not running" state with a Start button instead of an empty list, and restarts it if it disappears.
+
+### 🐧 Linux
+
+- **The shortcut works on GNOME Wayland.** Wayland does not let applications grab keys, so on GNOME the app now creates (and keeps up to date) a custom keybinding that runs `linvclip-ui --toggle`. `Super+V` is supported: GNOME's own binding for the notification list keeps `Super+M`. On other Wayland compositors Settings shows the command to bind.
+- `linvclip-ui` is single-instance: a second launch toggles the running overlay instead of starting another window and tray icon. New flags: `--toggle`, `--show`, `--hide`, `--hidden`, `--quit`.
+- **The daemon no longer re-reads the clipboard four times a second.** With an image on the clipboard that meant transferring, decoding and hashing it every 250 ms — roughly 0.1 s of CPU per read for a 4K image, against a 5% CPU quota. Changes are now signalled by XFixes (X11, and GNOME where clipboard access runs through XWayland) with a slow safety poll; elsewhere polling backs off while the same image sits on the clipboard. The focused-window lookup (up to three subprocesses per poll) only runs when something new was actually copied. Measured with a release build: 0% CPU and 9 MB idle, ~1% CPU while a 4K image sits on the clipboard.
+- The systemd unit's limits were raised from `MemoryMax=50M` / `CPUQuota=5%` to `512M` / `50%`: capturing one 4K screenshot peaks at ~42 MB, larger captures need more.
+- The IPC server no longer panics at login when it starts before the display server; the clipboard connection is made lazily and re-made after failures. If the display server itself restarts, the daemon exits with a failure status so systemd starts a fresh one (the X11 clipboard backend cannot reconnect inside a running process) — capture resumes within about ten seconds instead of never.
+- Emoji, symbols, GIF links and merged items are put on the clipboard by the daemon. Set from the short-lived UI handle they could vanish as soon as the handle was dropped.
+- Login autostart starts the tray app hidden (`--hidden`) instead of popping the overlay open.
+
+### ✨ Both platforms
+
+- Settings apply immediately: the daemon keeps the live configuration instead of answering `GetConfig` from the copy it read at startup (changes looked reverted until the daemon restarted). Incognito, the blacklist and storage limits take effect without a restart.
+- New settings `ui.hide_on_blur` (close the overlay when it loses focus) and `ui.auto_paste`.
+- Tags are returned with items (they were stored but never sent to the UI).
+- The history refreshes when a duplicate is moved to the top, not only when the item count changes; the tray menu is rebuilt only then, instead of every 5 seconds.
+- A tray left-click toggles the overlay once (it used to fire on press and on release).
+- `clipctl paste|pin|delete|tag <id>` accept the short IDs that `clipctl list` prints; `clipctl list` no longer panics on previews with multi-byte characters at the cut-off. New: `clipctl stop`.
+- `LINVCLIP_DEBUG=1 linvclip-ui` prints why the overlay showed, hid or ignored a focus change.
+- Regex search reports the real number of matches, so further pages load.
+- Images are deduplicated before a second PNG is written; list thumbnails are scaled down instead of sending every full-size image to the webview; the webview can only read image files from the daemon's blob directory.
+- `LINVCLIP_INSTANCE=<name>` runs a fully separate instance (own config, data, socket/pipe and GNOME keybinding) next to an installed copy.
+
+### 🎨 Interface
+
+- **Keyboard navigation works from the moment the overlay opens.** With the search box focused (it always is on open) only Escape and Ctrl-combinations were handled, so the arrow keys and Enter did nothing. Arrows, Page keys and Enter now drive the list from the search box, typing anywhere searches, and single-letter bindings never fire while typing.
+- Keyboard actions act on the row you see: with a filter active they used to index into the unfiltered list and paste, pin or delete a different item. Enter and Delete no longer act on the hidden clipboard list while another tab is open; the emoji, symbol and GIF grids and the snippet list are arrow-key navigable, and `Ctrl+Tab` / `Ctrl+1…6` switch tabs.
+- Every time the overlay opens it starts on the Clipboard tab with the newest item selected, the search cleared and focused, and fresh data.
+- A visible "clipboard daemon is not running" state with Start and Retry replaces the empty window; "history is empty", "no results" and "nothing matches this filter" are separate states.
+- Layout is flex/grid throughout and fills whatever size the window has: nothing overflows at the 320 px minimum or at 150% zoom, tab labels no longer run off the edge, long strings wrap or ellipsize, and the list is the only scrolling area. Hover actions overlay the row instead of shifting it.
+- Rows show a relative time under Pinned / Today / Yesterday / date headings instead of a bare `HH:MM:SS`. The 5-second refresh no longer rebuilds every row (scroll position, selection and thumbnails survive it).
+- Toolbar and row icons are inline SVG, so they are the same size on every platform instead of depending on the system emoji font. `backdrop-filter` is gone (a frequent source of flicker in WebKitGTK); surfaces are opaque with a rounded border.
+- Theme, accent colour, zoom and window size have one source of truth (the config) and apply live; settings save automatically. One code path resizes the window.
+- **Settings → Keyboard** shows the global shortcut, whether it is active and how it is registered, with a recorder, a `Win+V` / `Super+V` preset and reset — instead of instructions for creating an OS shortcut by hand. **Settings → General** gains *Paste automatically*, *Hide when focus is lost* and *Launch at startup* (Windows: Run key, Linux: XDG autostart entry).
+- The window can be dragged by its title bar without closing: on Wayland the compositor takes keyboard focus for the duration of the move, which must not count as the user clicking elsewhere.
+- The cheat sheet opens with `F1` (was `Ctrl+/`, which is the default global shortcut on Linux, so the desktop closed the overlay instead). Customised keybindings are kept; only the stored copy of the old default is migrated.
+- Dialogs use the in-app confirm dialog instead of `window.confirm`; external links open through the system browser.
+- Also fixed: a search typed while a request was in flight was dropped; items beyond the first page could not be reached through a filter; "Save as snippet" updated a snippet that did not exist; colour history showed blank swatches; the keybinding editor could bind a bare modifier; vim mode lost Enter-to-paste.
+- `styles.css` (4,500 lines) is split into five files under `src/styles/` with the dead rules removed. A browser preview harness with a mocked backend lives in `crates/linvclip-ui/dev/`.
+
+### 🔧 Build
+
+- `openssl-sys` 0.9.111 → 0.9.119 (and `openssl` 0.10.83): the old version refuses to build against OpenSSL 4, which current distributions ship.
+- The `platform` crate lost its unused IPC and clipboard abstractions (and the `enigo` and `notify` dependencies); it now holds the OS-specific code that is actually used.
+
 ## [3.3.2] - 2026-09-23
 
 Fixed Final Bugs of This Version Now Use It Howerver You Like

@@ -89,11 +89,11 @@ Grab the files for your distro from
 ### Debian/Ubuntu (.deb)
 
 ```bash
-# Download linvclipboard_3.3.2-1_amd64.deb and SHA256SUMS, then verify:
+# Download linvclipboard_3.4.0-1_amd64.deb and SHA256SUMS, then verify:
 sha256sum --ignore-missing -c SHA256SUMS
 
 # Install (apt resolves dependencies automatically):
-sudo apt install ./linvclipboard_3.3.2-1_amd64.deb
+sudo apt install ./linvclipboard_3.4.0-1_amd64.deb
 ```
 
 That's it. The daemon starts automatically. Press **`Ctrl+/`** to open the overlay.
@@ -104,21 +104,21 @@ That's it. The daemon starts automatically. Press **`Ctrl+/`** to open the overl
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
-sudo dnf install ./linvclipboard-3.3.2-1.x86_64.rpm
+sudo dnf install ./linvclipboard-3.4.0-1.x86_64.rpm
 ```
 
 ### Other distros (tarball)
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
-tar xzf linvclipboard-3.3.2-linux-x86_64.tar.gz
-cd linvclipboard-3.3.2-linux-x86_64
+tar xzf linvclipboard-3.4.0-linux-x86_64.tar.gz
+cd linvclipboard-3.4.0-linux-x86_64
 ./install-user.sh   # installs to ~/.local, no root needed
 ```
 
 ### Windows
 
-Download `LinVClipBoard_3.3.2_x64-setup.exe` (and `SHA256SUMS` to verify it)
+Download `LinVClipBoard_3.4.0_x64-setup.exe` (and `SHA256SUMS` to verify it)
 from [Releases](https://github.com/DreamerX00/LinVClipBoard/releases/latest)
 and run it. It installs for the current user (no admin rights needed), bundles
 the `clipd` daemon and offers to start LinVClipBoard when you sign in.
@@ -136,8 +136,8 @@ pasted into the window you were typing in. The shortcut can be changed under
 
 ```powershell
 # Optional: verify the download before running it
-(Get-FileHash .\LinVClipBoard_3.3.2_x64-setup.exe -Algorithm SHA256).Hash.ToLower()
-Select-String LinVClipBoard_3.3.2_x64-setup.exe .\SHA256SUMS
+(Get-FileHash .\LinVClipBoard_3.4.0_x64-setup.exe -Algorithm SHA256).Hash.ToLower()
+Select-String LinVClipBoard_3.4.0_x64-setup.exe .\SHA256SUMS
 ```
 
 Later versions install themselves: **Settings → Check for Updates** downloads
