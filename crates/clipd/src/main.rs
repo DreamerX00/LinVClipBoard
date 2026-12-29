@@ -1,202 +1,216 @@
-#[cfg(unix)]
-mod config_watcher;
+// Release builds on Windows are GUI-subsystem programs: a console-subsystem
+// daemon pops up a console window whenever the tray app or the Run key
+// starts it, and dies when the user closes that window.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod active_app;
+mod clipboard;
 mod dbus_service;
-#[cfg(unix)]
 mod monitor;
-#[cfg(windows)]
-mod monitor_windows;
-#[cfg(unix)]
 mod server;
-#[cfg(windows)]
-mod server_windows;
 
 use shared::config::AppConfig;
 use shared::db::Database;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
+
+/// The live configuration. The settings UI saves through the daemon, and the
+/// monitor and server read the current value on every use, so changes (for
+/// example incognito mode) apply immediately instead of after a restart.
+pub type SharedConfig = Arc<RwLock<AppConfig>>;
+
+/// The one clipboard connection of the process, shared by the monitor
+/// (reads) and the server (pastes).
+///
+/// It has to be a single handle: the clipboard library keeps one connection
+/// per process for as long as *any* handle exists, so after the display
+/// server restarts, a second handle would keep the dead connection alive and
+/// neither side could ever reconnect.
+pub type SharedClipboard = Arc<std::sync::Mutex<clipboard::Handle>>;
+
+pub fn config_snapshot(config: &SharedConfig) -> AppConfig {
+    config.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let config = AppConfig::load();
-
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new(&config.daemon.log_level)),
-        )
-        .with_target(false)
-        .compact()
-        .init();
+    init_logging(&config.daemon.log_level);
 
     tracing::info!(
-        "🚀 LinVClipBoard daemon v{} starting...",
-        env!("CARGO_PKG_VERSION")
+        "LinVClipBoard daemon v{} starting{}",
+        env!("CARGO_PKG_VERSION"),
+        match shared::config::instance_suffix().as_str() {
+            "" => String::new(),
+            suffix => format!(" (instance '{}')", suffix.trim_start_matches('-')),
+        }
     );
+
+    // Bind the IPC endpoint first: it doubles as the single-instance lock.
+    let socket_path = AppConfig::socket_path();
+    let listener = match shared::ipc::Listener::bind(&socket_path).await {
+        Ok(listener) => listener,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            tracing::info!("Another clipd is already running ({}); exiting", e);
+            return Ok(());
+        }
+        Err(e) => return Err(anyhow::anyhow!("cannot bind {:?}: {}", socket_path, e)),
+    };
 
     let blob_dir = AppConfig::blob_dir();
     std::fs::create_dir_all(&blob_dir)?;
 
     let db_path = AppConfig::db_path();
-    let db = Database::open(&db_path)?;
+    let db = Arc::new(Database::open(&db_path)?);
     tracing::info!("Database opened at {:?}", db_path);
 
-    let db = Arc::new(db);
-    let config = Arc::new(config);
+    let config: SharedConfig = Arc::new(RwLock::new(config));
     let start_time = std::time::Instant::now();
     let cancel = CancellationToken::new();
+    let clipboard: SharedClipboard = Arc::new(std::sync::Mutex::new(clipboard::Handle::new()));
 
-    #[cfg(unix)]
-    run_unix(&db, &config, start_time, &cancel).await?;
+    // The monitor does blocking clipboard and image work, so it gets its own
+    // OS thread instead of tying up an async worker.
+    let monitor_handle = {
+        let db = Arc::clone(&db);
+        let config = Arc::clone(&config);
+        let cancel = cancel.clone();
+        let clipboard = Arc::clone(&clipboard);
+        std::thread::Builder::new()
+            .name("clipboard-monitor".to_string())
+            .spawn(move || monitor::run(db, config, clipboard, cancel))?
+    };
 
-    #[cfg(windows)]
-    run_windows(&db, &config, start_time, &cancel).await?;
+    let server_handle = tokio::spawn(server::run(
+        listener,
+        Arc::clone(&db),
+        Arc::clone(&config),
+        clipboard,
+        start_time,
+        cancel.clone(),
+    ));
+
+    tokio::spawn(watch_config_file(Arc::clone(&config), cancel.clone()));
 
     let dbus_db = Arc::clone(&db);
-    let _dbus_handle = tokio::spawn(async move {
+    tokio::spawn(async move {
         if let Err(e) = dbus_service::start_dbus_service(dbus_db).await {
             tracing::warn!("D-Bus service unavailable: {}", e);
         }
     });
 
-    #[cfg(unix)]
-    wait_for_shutdown().await;
+    tracing::info!("Daemon ready. Listening on {:?}", socket_path);
 
-    #[cfg(windows)]
-    wait_for_shutdown_windows().await?;
-
+    wait_for_shutdown(&cancel).await;
     cancel.cancel();
 
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    })
-    .await;
+    // Let in-flight requests finish and the listener remove its socket file.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), server_handle).await;
+    let _ = tokio::task::spawn_blocking(move || monitor_handle.join()).await;
 
-    #[cfg(unix)]
-    {
-        let socket_path = AppConfig::socket_path();
-        if socket_path.exists() {
-            let _ = std::fs::remove_file(&socket_path);
-        }
-    }
-
-    tracing::info!("👋 Daemon stopped.");
+    tracing::info!("Daemon stopped.");
     Ok(())
 }
 
-/// Wait for Ctrl+C or SIGTERM (Unix only).
-#[cfg(unix)]
-async fn wait_for_shutdown() {
-    let mut sigterm = match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+/// Log to stderr, and on Windows also to a file: the release daemon has no
+/// console, so without a file there would be nothing to diagnose it with.
+fn init_logging(level: &str) {
+    // The HTML parser used for previews logs every token at debug level.
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new(format!("{},html5ever=warn,html2text=warn", level)));
+
+    #[cfg(windows)]
     {
-        Ok(s) => s,
-        Err(e) => {
-            tracing::error!("Failed to register SIGTERM handler: {}", e);
+        if let Some(file) = open_log_file() {
+            tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_target(false)
+                .with_ansi(false)
+                .with_writer(std::sync::Mutex::new(file))
+                .init();
             return;
         }
-    };
+    }
 
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {
-            tracing::info!("SIGINT received, shutting down…");
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(false)
+        .compact()
+        .init();
+}
+
+#[cfg(windows)]
+fn open_log_file() -> Option<std::fs::File> {
+    let dir = AppConfig::log_dir();
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("clipd.log");
+    // Keep one previous log; start fresh once the file passes 2 MB.
+    if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 2 * 1024 * 1024 {
+        let _ = std::fs::rename(&path, dir.join("clipd.old.log"));
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .ok()
+}
+
+/// Wait for a termination signal or a `Shutdown` request.
+async fn wait_for_shutdown(cancel: &CancellationToken) {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut sigterm = match signal(SignalKind::terminate()) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!("Failed to register SIGTERM handler: {}", e);
+                cancel.cancelled().await;
+                return;
+            }
+        };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => tracing::info!("SIGINT received, shutting down"),
+            _ = sigterm.recv() => tracing::info!("SIGTERM received, shutting down"),
+            _ = cancel.cancelled() => tracing::info!("Shutdown requested, stopping"),
         }
-        _ = sigterm.recv() => {
-            tracing::info!("SIGTERM received, shutting down…");
+    }
+    #[cfg(windows)]
+    {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => tracing::info!("Ctrl+C received, shutting down"),
+            _ = cancel.cancelled() => tracing::info!("Shutdown requested, stopping"),
         }
     }
 }
 
-/// Wait for Ctrl+C on Windows.
-#[cfg(windows)]
-async fn wait_for_shutdown_windows() -> anyhow::Result<()> {
-    tokio::signal::ctrl_c().await?;
-    tracing::info!("Ctrl+C received, shutting down…");
-    Ok(())
-}
-
-#[cfg(unix)]
-async fn run_unix(
-    db: &Arc<Database>,
-    config: &Arc<AppConfig>,
-    start_time: std::time::Instant,
-    cancel: &CancellationToken,
-) -> anyhow::Result<()> {
-    let monitor_db = Arc::clone(db);
-    let monitor_config = Arc::clone(config);
-    let monitor_cancel = cancel.clone();
-    let _monitor_handle = tokio::spawn(async move {
-        if let Err(e) = monitor::run(monitor_db, monitor_config, monitor_cancel).await {
-            tracing::error!("Monitor error: {}", e);
+/// Pick up edits made to `config.toml` by hand (or by another process).
+///
+/// Polls the modification time instead of using inotify: the file is replaced
+/// by rename on every save, which silently detaches a file watch.
+async fn watch_config_file(config: SharedConfig, cancel: CancellationToken) {
+    let path = AppConfig::config_path();
+    let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let mut last = modified(&path);
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+            _ = cancel.cancelled() => return,
         }
-    });
-
-    let server_db = Arc::clone(db);
-    let server_config = Arc::clone(config);
-    let socket_path = AppConfig::socket_path();
-    let server_cancel = cancel.clone();
-    let _server_handle = tokio::spawn(async move {
-        if let Err(e) = server::run(
-            server_db,
-            server_config,
-            &socket_path,
-            start_time,
-            server_cancel,
-        )
-        .await
-        {
-            tracing::error!("Server error: {}", e);
+        let now = modified(&path);
+        if now == last {
+            continue;
         }
-    });
-
-    let config_path = AppConfig::config_path();
-    let _config_watcher_handle = tokio::spawn(async move {
-        config_watcher::watch(config_path).await;
-    });
-
-    tracing::info!(
-        "✨ Daemon ready. Listening on {:?}",
-        AppConfig::socket_path()
-    );
-
-    Ok(())
-}
-
-/// Run the Windows daemon (monitor + server stub).
-#[cfg(windows)]
-async fn run_windows(
-    db: &Arc<Database>,
-    config: &Arc<AppConfig>,
-    start_time: std::time::Instant,
-    cancel: &CancellationToken,
-) -> anyhow::Result<()> {
-    let monitor_db = Arc::clone(db);
-    let monitor_config = Arc::clone(config);
-    let monitor_cancel = cancel.clone();
-    let _monitor_handle = tokio::spawn(async move {
-        if let Err(e) = monitor_windows::run(monitor_db, monitor_config, monitor_cancel).await {
-            tracing::error!("Windows monitor error: {}", e);
+        last = now;
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        match toml::from_str::<AppConfig>(&text) {
+            Ok(new_config) => {
+                *config.write().unwrap_or_else(|e| e.into_inner()) = new_config;
+                tracing::info!("Configuration reloaded from {:?}", path);
+            }
+            Err(e) => tracing::warn!("Ignoring invalid config file: {}", e),
         }
-    });
-
-    let server_db = Arc::clone(db);
-    let server_config = Arc::clone(config);
-    let pipe_path = AppConfig::socket_path();
-    let server_cancel = cancel.clone();
-    let _server_handle = tokio::spawn(async move {
-        if let Err(e) = server_windows::run(
-            server_db,
-            server_config,
-            &pipe_path,
-            start_time,
-            server_cancel,
-        )
-        .await
-        {
-            tracing::error!("Windows server error: {}", e);
-        }
-    });
-
-    tracing::info!("✨ Daemon ready. Pipe at {:?}", AppConfig::socket_path());
-
-    Ok(())
+    }
 }

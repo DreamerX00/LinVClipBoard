@@ -9,13 +9,18 @@
     "symbols": "प्रतीक",
     "gifs": "GIF",
     "snippets": "स्निपेट",
-    "colors": "रंग"
+    "colors": "रंग",
+    "label": "अनुभाग"
   },
   "search": {
     "placeholder_clipboard": "क्लिपबोर्ड इतिहास खोजें...",
     "placeholder_emojis": "इमोजी खोजें...",
     "placeholder_symbols": "प्रतीक खोजें...",
-    "placeholder_gifs": "Search KLIPY"
+    "placeholder_gifs": "Search KLIPY",
+    "clear": "खोज साफ़ करें",
+    "regex": "रेगुलर एक्सप्रेशन खोज",
+    "no_results": "कोई परिणाम नहीं",
+    "failed": "खोज विफल रही"
   },
   "filters": {
     "all": "सभी",
@@ -24,7 +29,10 @@
     "html": "HTML",
     "links": "लिंक",
     "files": "फाइलें",
-    "pinned": "पिन किए गए"
+    "pinned": "पिन किए गए",
+    "label": "प्रकार के अनुसार फ़िल्टर",
+    "none_match": "“{filter}” में कोई आइटम नहीं",
+    "show_all": "सभी दिखाएँ"
   },
   "clipboard": {
     "empty_title": "अभी तक कोई क्लिपबोर्ड आइटम नहीं",
@@ -36,7 +44,10 @@
     "inserted": "डाला गया!",
     "copy_failed": "असफल",
     "cleared": "साफ किया गया!",
-    "image_preview": "क्लिपबोर्ड छवि"
+    "image_preview": "क्लिपबोर्ड छवि",
+    "copied_press_paste": "कॉपी हो गया — पेस्ट करने के लिए Ctrl+V दबाएँ",
+    "load_failed": "क्लिपबोर्ड इतिहास लोड नहीं हो सका",
+    "load_more": "और लोड करें"
   },
   "emoji": {
     "smileys_emotion": "स्माइली और भावनाएँ",
@@ -70,14 +81,6 @@
     "position_mouse": "माउस के पास",
     "size_zoom": "आकार (ज़ूम)",
     "keyboard_shortcuts": "कीबोर्ड शॉर्टकट",
-    "shortcut_instructions": "कुंजी (जैसे Super+V) से ऐप खोलने के लिए, अपने Linux सिस्टम में शॉर्टकट बनाएं:",
-    "shortcut_step1": "सेटिंग्स > कीबोर्ड > शॉर्टकट पर जाएँ",
-    "shortcut_step2": "कस्टम शॉर्टकट जोड़ें",
-    "shortcut_step3": "नाम: Clipboard",
-    "close_to_save": "सहेजने और लागू करने के लिए बंद करें।",
-    "apply": "सेटिंग्स लागू करें",
-    "applied": "सेटिंग्स लागू हो गईं!",
-    "advanced": "उन्नत",
     "daemon": "डेमन",
     "poll_interval": "पोल अंतराल (ms)",
     "log_level": "लॉग स्तर",
@@ -127,7 +130,21 @@
     "tab_features": "सुविधाएँ",
     "tab_advanced": "उन्नत",
     "tray_items": "ट्रे मेनू आइटम",
-    "tray_items_desc": "सिस्टम ट्रे में हाल के आइटम की संख्या"
+    "tray_items_desc": "सिस्टम ट्रे में हाल के आइटम की संख्या",
+    "behavior": "व्यवहार",
+    "auto_paste": "अपने-आप पेस्ट करें",
+    "auto_paste_desc": "आइटम चुनने के बाद उसे उस ऐप में पेस्ट करें जिसे आप इस्तेमाल कर रहे थे। बंद होने पर आइटम केवल कॉपी होता है।",
+    "hide_on_blur": "फ़ोकस हटने पर छिपाएँ",
+    "hide_on_blur_desc": "बाहर क्लिक करने पर विंडो बंद करें।",
+    "launch_at_startup": "स्टार्टअप पर शुरू करें",
+    "launch_at_startup_desc": "साइन इन करने पर LinVClipBoard को ट्रे में शुरू करें, ताकि शॉर्टकट हमेशा तैयार रहे।",
+    "autosave_hint": "बदलाव अपने-आप सहेजे जाते हैं",
+    "load_failed": "सेटिंग्स लोड नहीं हो सकीं। बदलाव अभी लागू होंगे पर सहेजे नहीं जाएँगे।",
+    "win_preset_compact": "कॉम्पैक्ट",
+    "win_preset_default": "डिफ़ॉल्ट",
+    "win_preset_medium": "मध्यम",
+    "win_preset_large": "बड़ा",
+    "win_preset_wide": "चौड़ा"
   },
   "selection": {
     "count": "{n} चयनित",
@@ -146,7 +163,8 @@
     "clear_all": "सभी गैर-पिन किए गए क्लिपबोर्ड आइटम हटाएँ? इसे वापस नहीं किया जा सकता।",
     "bulk_delete": "चयनित आइटम हटाएँ? इसे वापस नहीं किया जा सकता।",
     "confirm": "हटाएँ",
-    "cancel": "रद्द करें"
+    "cancel": "रद्द करें",
+    "title": "पुष्टि"
   },
   "status": {
     "items": "आइटम",
@@ -164,7 +182,8 @@
     "api_key_missing": "GIF खोज उपलब्ध नहीं है: अभी कोई API कुंजी कॉन्फ़िगर नहीं है। बाद में पुनः प्रयास करें।",
     "api_key_invalid": "GIF सेवा ने इस ऐप की API कुंजी अस्वीकार कर दी। संभवतः कुंजी अभी बदली गई है - एक मिनट में पुनः प्रयास करें।",
     "network_error": "GIF सेवा से संपर्क नहीं हो सका। अपना कनेक्शन जाँचें और पुनः प्रयास करें।",
-    "categories_failed": "GIF श्रेणियाँ लोड नहीं हो सकीं।"
+    "categories_failed": "GIF श्रेणियाँ लोड नहीं हो सकीं।",
+    "back": "श्रेणियों पर वापस"
   },
   "context": {
     "copy": "कॉपी",
@@ -183,7 +202,13 @@
     "add_tag": "टैग जोड़ें",
     "remove_tags": "टैग हटाएँ",
     "save_as_snippet": "स्निपेट के रूप में सहेजें",
-    "ocr": "Extract Text (OCR)"
+    "ocr": "Extract Text (OCR)",
+    "base64_encode": "Base64 एन्कोड",
+    "base64_decode": "Base64 डिकोड",
+    "url_encode": "URL एन्कोड",
+    "url_decode": "URL डिकोड",
+    "convert": "बदलें",
+    "tag_placeholder": "टैग का नाम…"
   },
   "snippets": {
     "search": "स्निपेट खोजें...",
@@ -207,13 +232,22 @@
     "deleted": "स्निपेट हटाया गया!",
     "use_count": "उपयोग",
     "no_snippets": "अभी कोई स्निपेट नहीं है। अपना पहला बनाएँ!",
-    "confirm_delete": "स्निपेट '{name}' हटाएँ?"
+    "confirm_delete": "स्निपेट '{name}' हटाएँ?",
+    "load_failed": "स्निपेट लोड नहीं हो सके",
+    "save_failed": "स्निपेट सहेजा नहीं जा सका",
+    "no_results": "कोई स्निपेट नहीं मिला",
+    "name_placeholder": "ईमेल अभिवादन"
   },
   "toast": {
     "copied_as": "इस रूप में कॉपी किया",
     "word_count": "शब्द गणना",
     "invalid_json": "अमान्य JSON",
-    "invalid_base64": "अमान्य Base64"
+    "invalid_base64": "अमान्य Base64",
+    "encode_failed": "एन्कोड विफल",
+    "decode_failed": "डिकोड विफल",
+    "open_failed": "लिंक नहीं खुल सका",
+    "tag_added": "टैग “{tag}” जोड़ा गया",
+    "tag_removed": "टैग “{tag}” हटाया गया"
   },
   "update": {
     "title": "अपडेट उपलब्ध है",
@@ -254,7 +288,8 @@
     "not_available": "Tesseract OCR is not installed",
     "no_text_found": "No text found in image",
     "save_as_item": "Save as Clipboard Item",
-    "button_label": "OCR"
+    "button_label": "OCR",
+    "extracted_copied": "टेक्स्ट निकाला और कॉपी किया गया"
   },
   "smart": {
     "email": "Email",
@@ -268,7 +303,8 @@
   },
   "security": {
     "sensitive_detected": "Sensitive content detected",
-    "click_to_reveal": "Click to reveal"
+    "click_to_reveal": "Click to reveal",
+    "sensitive_short": "संवेदनशील"
   },
   "vim": {
     "normal_mode": "NORMAL",
@@ -298,6 +334,65 @@
     "tab_symbols": "Tab: Symbols",
     "tab_gifs": "Tab: GIFs",
     "tab_snippets": "Tab: Snippets",
-    "tab_colors": "Tab: Colors"
+    "tab_colors": "Tab: Colors",
+    "cat_navigation": "नेविगेशन",
+    "cat_actions": "क्रियाएँ",
+    "cat_tabs": "टैब",
+    "cat_zoom": "ज़ूम",
+    "next_tab": "अगला टैब",
+    "prev_tab": "पिछला टैब",
+    "jump_tab": "टैब पर जाएँ",
+    "toggle_select": "चयन टॉगल करें",
+    "zoom_in": "ज़ूम इन",
+    "zoom_out": "ज़ूम आउट",
+    "zoom_reset": "ज़ूम रीसेट करें"
+  },
+  "header": {
+    "clear_all": "इतिहास साफ़ करें",
+    "close": "बंद करें"
+  },
+  "common": {
+    "loading": "लोड हो रहा है…"
+  },
+  "colors": {
+    "format": "रंग प्रारूप",
+    "presets": "पूर्वनिर्धारित रंग"
+  },
+  "daemon": {
+    "offline_title": "क्लिपबोर्ड सेवा नहीं चल रही है",
+    "offline_desc": "जब तक बैकग्राउंड सेवा (clipd) उपलब्ध नहीं होती, इतिहास नहीं दिखाया जा सकता।",
+    "offline_short": "सेवा ऑफ़लाइन",
+    "start": "सेवा शुरू करें",
+    "starting": "शुरू हो रही है…",
+    "start_failed": "सेवा शुरू नहीं हुई।",
+    "retry": "फिर कोशिश करें",
+    "auto_retry": "अपने-आप फिर से जुड़ रहा है…"
+  },
+  "shortcut": {
+    "title": "ग्लोबल शॉर्टकट",
+    "desc": "किसी भी ऐप से LinVClipBoard खोलता है।",
+    "active": "सक्रिय",
+    "inactive": "पंजीकृत नहीं",
+    "method": "पंजीकरण का तरीका",
+    "record": "शॉर्टकट रिकॉर्ड करें",
+    "recording": "नया शॉर्टकट दबाएँ… (रद्द करने के लिए Esc)",
+    "cancel_recording": "रद्द करें",
+    "need_modifier": "Ctrl, Alt, Shift या Super के साथ कोई कुंजी दबाएँ।",
+    "unsupported_key": "यह कुंजी इस्तेमाल नहीं हो सकती। कोई अक्षर, अंक, F-कुंजी या Space आज़माएँ।",
+    "use_preset": "{keys} इस्तेमाल करें",
+    "use_default": "डिफ़ॉल्ट पर रीसेट करें"
+  },
+  "time": {
+    "now": "अभी",
+    "today": "आज",
+    "yesterday": "कल"
+  },
+  "types": {
+    "plain_text": "टेक्स्ट",
+    "html": "HTML",
+    "image": "छवि",
+    "rich_text": "रिच टेक्स्ट",
+    "files": "फ़ाइलें",
+    "uri": "लिंक"
   }
 }

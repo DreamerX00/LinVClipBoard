@@ -1,42 +1,68 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "../i18n/index.jsx";
+import Icon from "./Icon.jsx";
 
-function AppHeader({ onOpenSettings, onClearAll, showPreview, onTogglePreview }) {
+/**
+ * A press on the title bar starts a window drag (data-tauri-drag-region).
+ * On Wayland the compositor takes keyboard focus for the duration of the
+ * move; tell the backend so that focus loss does not close the overlay.
+ */
+function announceDrag(e) {
+    if (e.button === 0 && e.target.hasAttribute?.("data-tauri-drag-region")) {
+        invoke("overlay_drag_started").catch(() => {});
+    }
+}
+
+function AppHeader({ onOpenSettings, onClearAll, showPreview, onTogglePreview, onClose }) {
     const { t } = useTranslation();
 
     return (
-        <div className="app-header" data-tauri-drag-region>
+        <header className="app-header" data-tauri-drag-region onMouseDown={announceDrag}>
             <div className="app-header-left" data-tauri-drag-region>
-                <span className="app-header-icon" aria-hidden="true">📋</span>
+                <Icon name="clipboard" className="app-header-icon" />
                 <h1 className="app-header-title" data-tauri-drag-region>{t("app.title")}</h1>
             </div>
-            <div className="app-header-actions">
+            {/* Clicking a header button must not take keyboard focus from the search box. */}
+            <div className="app-header-actions" onMouseDown={(e) => e.preventDefault()}>
                 <button
-                    className={`header-btn${showPreview ? " header-btn-active" : ""}`}
+                    type="button"
+                    className={`icon-btn${showPreview ? " icon-btn-active" : ""}`}
                     onClick={onTogglePreview}
                     title={t("preview.toggle")}
                     aria-label={t("preview.toggle")}
                     aria-pressed={showPreview}
                 >
-                    👁
+                    <Icon name="panel" />
                 </button>
                 <button
-                    className="header-btn"
+                    type="button"
+                    className="icon-btn icon-btn-danger"
+                    onClick={onClearAll}
+                    title={t("header.clear_all")}
+                    aria-label={t("header.clear_all")}
+                >
+                    <Icon name="trash" />
+                </button>
+                <button
+                    type="button"
+                    className="icon-btn"
                     onClick={onOpenSettings}
                     title={t("settings.title")}
                     aria-label={t("settings.title")}
                 >
-                    ⚙️
+                    <Icon name="settings" />
                 </button>
                 <button
-                    className="header-btn header-btn-danger"
-                    onClick={onClearAll}
-                    title={t("confirm.clear_all")}
-                    aria-label={t("confirm.clear_all")}
+                    type="button"
+                    className="icon-btn"
+                    onClick={onClose}
+                    title={t("header.close")}
+                    aria-label={t("header.close")}
                 >
-                    🗑️
+                    <Icon name="x" />
                 </button>
             </div>
-        </div>
+        </header>
     );
 }
 

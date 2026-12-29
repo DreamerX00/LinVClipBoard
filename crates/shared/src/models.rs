@@ -59,6 +59,13 @@ pub struct ClipboardItem {
     pub checksum: String,
     /// Content size in bytes.
     pub size_bytes: u64,
+    /// JSON array of tag strings, e.g. `["work","todo"]`.
+    #[serde(default = "empty_tags")]
+    pub tags: String,
+}
+
+fn empty_tags() -> String {
+    "[]".to_string()
 }
 
 impl ClipboardItem {
@@ -79,6 +86,7 @@ impl ClipboardItem {
             app_source: None,
             checksum,
             size_bytes,
+            tags: empty_tags(),
         }
     }
 }
@@ -204,6 +212,12 @@ pub enum IpcRequest {
     },
     /// Update the preview_text of an item (e.g. after OCR).
     UpdatePreviewText { id: String, preview_text: String },
+    /// Put arbitrary text on the clipboard (emoji, symbols, merged items).
+    /// Going through the daemon keeps a single clipboard owner: on X11 and
+    /// Wayland the content disappears when the process that set it exits.
+    SetText { text: String },
+    /// Ask the daemon to exit (used when the Windows tray app quits).
+    Shutdown,
 }
 
 /// IPC response from daemon to client.
@@ -226,6 +240,9 @@ pub enum IpcResponse {
         uptime_secs: u64,
         total_items: u64,
         db_size_bytes: u64,
+        /// Changes whenever the history changes (see `Database::revision`).
+        #[serde(default)]
+        revision: String,
     },
     /// Current configuration.
     Config(crate::config::AppConfig),

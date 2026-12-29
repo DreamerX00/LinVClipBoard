@@ -1,49 +1,35 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { useTranslation } from "../i18n/index.jsx";
+import Modal from "./Modal.jsx";
+import Icon from "./Icon.jsx";
 
-function ConfirmDialog({ message, onConfirm, onCancel }) {
+function ConfirmDialog({ message, confirmLabel, onConfirm, onCancel }) {
     const { t } = useTranslation();
+    // Focus Cancel so an accidental Enter never confirms a destructive action.
     const cancelRef = useRef(null);
 
-    // Auto-focus the Cancel button so accidental Enter won't confirm
-    useEffect(() => {
-        cancelRef.current?.focus();
-    }, []);
-
-    // Close on Escape
-    useEffect(() => {
-        const handler = (e) => {
-            if (e.key === "Escape") {
-                e.stopPropagation();
-                onCancel();
-            }
-        };
-        document.addEventListener("keydown", handler, true);
-        return () => document.removeEventListener("keydown", handler, true);
-    }, [onCancel]);
-
     return (
-        <div
-            className="confirm-overlay"
+        <Modal
             role="alertdialog"
-            aria-modal="true"
-            aria-label="Confirmation"
-            aria-describedby="confirm-msg"
+            className="confirm-dialog"
+            label={t("confirm.title")}
+            describedBy="confirm-msg"
+            onClose={onCancel}
+            initialFocus={cancelRef}
         >
-            <div className="confirm-dialog">
-                <p id="confirm-msg" className="confirm-message">
-                    {message}
-                </p>
-                <div className="confirm-actions">
-                    <button ref={cancelRef} className="confirm-cancel" onClick={onCancel}>
-                        {t("confirm.cancel")}
-                    </button>
-                    <button className="confirm-ok" onClick={onConfirm}>
-                        {t("confirm.confirm")}
-                    </button>
-                </div>
+            <div className="confirm-body">
+                <Icon name="alert" className="confirm-icon" />
+                <p id="confirm-msg" className="confirm-message">{message}</p>
             </div>
-        </div>
+            <div className="modal-actions">
+                <button ref={cancelRef} type="button" className="btn" onClick={onCancel}>
+                    {t("confirm.cancel")}
+                </button>
+                <button type="button" className="btn btn-danger" onClick={onConfirm}>
+                    {confirmLabel || t("confirm.confirm")}
+                </button>
+            </div>
+        </Modal>
     );
 }
 

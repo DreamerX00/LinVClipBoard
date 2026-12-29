@@ -4,6 +4,23 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useTranslation } from "../i18n/index.jsx";
 import LinkCard from "./LinkCard.jsx";
+import Icon from "./Icon.jsx";
+import { openExternal } from "../utils/openExternal.js";
+
+/** Markdown links open in the default browser, never inside the webview. */
+const MARKDOWN_COMPONENTS = {
+    a: ({ href, children }) => (
+        <a
+            href={href}
+            onClick={(e) => {
+                e.preventDefault();
+                openExternal(href);
+            }}
+        >
+            {children}
+        </a>
+    ),
+};
 
 /**
  * Detects the content category for preview rendering.
@@ -76,6 +93,8 @@ function PreviewPane({ item, onPaste, onToast, onItemUpdate }) {
         }
 
         return () => { cancelled = true; };
+        // Keyed by item id; `text` is derived from the item.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [item?.id, contentType]);
 
     // Reset OCR text on item change
@@ -84,15 +103,17 @@ function PreviewPane({ item, onPaste, onToast, onItemUpdate }) {
         setOcrLoading(false);
     }, [item?.id]);
 
-    // Fetch image
+    // Full-size image — only here; the list asks for thumbnails.
+    const imagePath = item?.content_type === "image" ? item.content : null;
     useEffect(() => {
-        if (!item || item.content_type !== "image") { setImgSrc(null); return; }
+        setImgSrc(null);
+        if (!imagePath) return undefined;
         let cancelled = false;
-        invoke("get_image_base64", { path: item.content })
+        invoke("get_image_base64", { path: imagePath })
             .then((src) => { if (!cancelled) setImgSrc(src); })
             .catch(() => { if (!cancelled) setImgSrc(null); });
         return () => { cancelled = true; };
-    }, [item?.id, item?.content]);
+    }, [imagePath]);
 
     const handleOcr = async () => {
         if (!item || item.content_type !== "image" || ocrLoading) return;
@@ -102,10 +123,10 @@ function PreviewPane({ item, onPaste, onToast, onItemUpdate }) {
             setOcrText(extracted);
             // Update preview text so it's searchable via FTS
             const updated = await invoke("update_preview_text", { id: item.id, previewText: extracted });
-            if (onItemUpdate) onItemUpdate(updated);
-            if (onToast) onToast(`✅ ${t("ocr.extracted")}`);
+            if (updated) onItemUpdate?.(updated);
+            onToast?.(t("ocr.extracted"), "success");
         } catch (err) {
-            if (onToast) onToast(`❌ ${String(err)}`);
+            onToast?.(String(err), "error");
         } finally {
             setOcrLoading(false);
         }
@@ -114,87 +135,75 @@ function PreviewPane({ item, onPaste, onToast, onItemUpdate }) {
     const handleCopyOcrText = async () => {
         try {
             await invoke("paste_raw_text", { text: ocrText });
-            if (onToast) onToast(`✅ ${t("ocr.copy_text")}`);
-        } catch {}
-    };
-
-    const handleCopy = () => {
-        if (item) {
-            onPaste(item.id);
+            onToast?.(t("clipboard.copied"), "success");
+        } catch {
+            onToast?.(t("clipboard.copy_failed"), "error");
         }
     };
 
     if (!item) {
         return (
-            <div className="preview-pane preview-empty">
-                <span className="preview-empty-icon">👁</span>
+            <aside className="preview-pane preview-empty" aria-label={t("preview.title")}>
+                <Icon name="panel" className="preview-empty-icon" />
                 <p>{t("preview.no_selection")}</p>
-            </div>
+            </aside>
         );
     }
 
     return (
-        <div className="preview-pane">
-            {/* Header */}
+        <aside className="preview-pane" aria-label={t("preview.title")}>
             <div className="preview-header">
                 <div className="preview-stats">
-                    {detectedLang && contentType === "code" && (
-                        <span className="preview-lang">{detectedLang}</span>
-                    )}
-                    {contentType === "json" && <span className="preview-lang">JSON</span>}
-                    {contentType !== "image" && (
+                    {detectedLang && contentType === "code" && <span className="badge badge-accent">{detectedLang}</span>}
+                    {contentType === "json" && <span className="badge badge-accent">JSON</span>}
+                    {contentType !== "image" ? (
                         <span className="preview-meta">
-                            {lineCount} {t("preview.lines")} · {wordCount} {t("preview.words")}
+                            {lineCount} {t("preview.lines")} · {wordCount} {t("preview.words")} · {text.length} {t("preview.chars")}
                         </span>
+                    ) : (
+                        <span className="preview-meta">{item.preview_text}</span>
                     )}
                 </div>
                 <div className="preview-actions">
                     {contentType === "url" && (
-                        <a
-                            href={text}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="preview-btn"
+                        <button
+                            type="button"
+                            className="icon-btn"
+                            onClick={() => openExternal(text)}
                             title={t("preview.open_external")}
+                            aria-label={t("preview.open_external")}
                         >
-                            🔗
-                        </a>
+                            <Icon name="external" />
+                        </button>
                     )}
-                    <button className="preview-btn" onClick={handleCopy} title={t("preview.copy")}>
-                        📋 {t("preview.copy")}
+                    <button type="button" className="btn btn-sm btn-primary" onClick={() => onPaste(item.id)}>
+                        <Icon name="copy" /> {t("preview.copy")}
                     </button>
                 </div>
             </div>
 
-            {/* Content */}
-            <div className="preview-content">
+            <div className="preview-content scroll-area">
                 {contentType === "image" && (
                     <div className="preview-image">
                         {imgSrc ? (
-                            <img src={imgSrc} alt="Clipboard image" />
+                            <img src={imgSrc} alt={t("clipboard.image_preview")} />
                         ) : (
-                            <div className="preview-image-placeholder">
-                                <span>🖼️</span>
-                                <span>{item.preview_text}</span>
-                            </div>
+                            <div className="preview-image-placeholder"><div className="spinner" /></div>
                         )}
                         <div className="preview-ocr-section">
-                            <button
-                                className="preview-ocr-btn"
-                                onClick={handleOcr}
-                                disabled={ocrLoading}
-                            >
-                                {ocrLoading ? `⏳ ${t("ocr.extracting")}` : `📝 ${t("ocr.extract")}`}
+                            <button type="button" className="btn btn-sm" onClick={handleOcr} disabled={ocrLoading}>
+                                <Icon name={ocrLoading ? "spinner" : "scan"} className={ocrLoading ? "spin" : ""} />
+                                {ocrLoading ? t("ocr.extracting") : t("ocr.extract")}
                             </button>
                             {ocrText && (
                                 <div className="preview-ocr-result">
                                     <div className="preview-ocr-header">
-                                        <span>{t("ocr.extracted")}</span>
-                                        <button className="preview-btn" onClick={handleCopyOcrText}>
-                                            📋 {t("ocr.copy_text")}
+                                        <span className="section-label">{t("ocr.extracted")}</span>
+                                        <button type="button" className="btn btn-sm" onClick={handleCopyOcrText}>
+                                            <Icon name="copy" /> {t("ocr.copy_text")}
                                         </button>
                                     </div>
-                                    <pre className="preview-ocr-text">{ocrText}</pre>
+                                    <pre className="preview-pre">{ocrText}</pre>
                                 </div>
                             )}
                         </div>
@@ -205,7 +214,7 @@ function PreviewPane({ item, onPaste, onToast, onItemUpdate }) {
 
                 {contentType === "markdown" && (
                     <div className="preview-markdown">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+                        <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>{text}</ReactMarkdown>
                     </div>
                 )}
 
@@ -219,13 +228,9 @@ function PreviewPane({ item, onPaste, onToast, onItemUpdate }) {
                     </div>
                 )}
 
-                {contentType === "text" && (
-                    <div className="preview-text">
-                        <pre>{text}</pre>
-                    </div>
-                )}
+                {contentType === "text" && <pre className="preview-pre">{text}</pre>}
             </div>
-        </div>
+        </aside>
     );
 }
 

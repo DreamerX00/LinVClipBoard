@@ -1,14 +1,21 @@
-import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
 import { createPortal } from "react-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "./i18n/index.jsx";
 import { useZoom } from "./hooks/useZoom.js";
+import { useWindowSize } from "./hooks/useWindowSize.js";
+import { useConfig } from "./contexts/ConfigContext.jsx";
+import { useKeybindings } from "./contexts/KeybindingContext.jsx";
+import { filterItems, reconcileItems } from "./utils/items.js";
+import { forgetThumbnail } from "./utils/thumbnails.js";
+import { hasOpenModal, useOverlayPinned, useAnyModalOpen } from "./utils/overlayStore.js";
 import AppHeader from "./components/AppHeader";
-import TabBar from "./components/TabBar";
+import TabBar, { TAB_IDS } from "./components/TabBar";
 import SearchBar from "./components/SearchBar";
 import ClipboardList from "./components/ClipboardList";
+import { ListSkeleton, EmptyState, DaemonOffline } from "./components/ListState";
 import EmojiPicker from "./components/EmojiPicker";
 import SymbolPicker from "./components/SymbolPicker";
 import GifPicker from "./components/GifPicker";
@@ -18,370 +25,488 @@ import SettingsPanel from "./components/SettingsPanel";
 import ConfirmDialog from "./components/ConfirmDialog";
 import ContextMenu from "./components/ContextMenu";
 import QrModal from "./components/QrModal";
-const PreviewPane = lazy(() => import("./components/PreviewPane"));
 import SelectionBar from "./components/SelectionBar";
 import SnippetPicker from "./components/SnippetPicker";
 import ColorPicker from "./components/ColorPicker";
 import CheatSheet from "./components/CheatSheet";
-import { useKeybindings } from "./contexts/KeybindingContext.jsx";
+import Icon from "./components/Icon";
+
+const PreviewPane = lazy(() => import("./components/PreviewPane"));
+
+const PAGE_SIZE = 30;
+/** With a type filter on, pages are bigger and load until the view has enough rows. */
+const FILTERED_PAGE_SIZE = 100;
+const FILTERED_MIN_ROWS = 15;
+const FILTERED_SCAN_LIMIT = 1000;
+const PAGE_JUMP = 8;
+const SEARCH_DEBOUNCE_MS = 200;
+const REFRESH_MS = 5000;
+const OFFLINE_RETRY_MS = 2000;
+const TOAST_MS = 1800;
+
+/** Actions that move within / act on whatever the active tab shows. */
+const NAV_ACTIONS = new Set([
+    "select_next", "select_prev", "select_first", "select_last", "page_down", "page_up", "paste_selected",
+]);
+/** Actions that only make sense for the clipboard list. */
+const LIST_ONLY_ACTIONS = new Set([
+    "delete_selected", "pin_selected", "copy_selected", "toggle_preview", "close_preview",
+    "context_menu", "select_all", "vim_toggle_select",
+]);
+
+const TAB_BY_ACTION = {
+    tab_clipboard: "clipboard",
+    tab_emojis: "emojis",
+    tab_symbols: "symbols",
+    tab_gifs: "gifs",
+    tab_snippets: "snippets",
+    tab_colors: "colors",
+};
+
+const FILTER_LABEL_KEYS = {
+    text: "filters.text",
+    image: "filters.images",
+    html: "filters.html",
+    uri: "filters.links",
+    files: "filters.files",
+    pinned: "filters.pinned",
+};
 
 function App() {
     const { t } = useTranslation();
-    const { zoom, setZoom, zoomIn, zoomOut, zoomReset } = useZoom();
+    const { zoomIn, zoomOut, zoomReset } = useZoom();
+    const { config, ui, status: configStatus, reload: reloadConfig, prefs, setPrefs } = useConfig();
     const { resolveAction, vimMode, vimState, setVimState, handleSearchFocus, handleSearchBlur } = useKeybindings();
-    const [showCheatSheet, setShowCheatSheet] = useState(false);
+
     const [activeTab, setActiveTab] = useState("clipboard");
     const [filterType, setFilterType] = useState("all");
     const [items, setItems] = useState([]);
-    const [total, setTotal] = useState(0);
+    const [total, setTotal] = useState(null);
     const [searchQuery, setSearchQuery] = useState("");
     const [isRegex, setIsRegex] = useState(false);
-    const [loading, setLoading] = useState(false);
-    const loadingRef = useRef(false);
-    const [, setStatus] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [loadingMore, setLoadingMore] = useState(false);
+    // "unknown" until the first response; "offline" = daemon unreachable;
+    // "error" = daemon is up but the request failed.
+    const [connection, setConnection] = useState({ status: "unknown", message: null });
+    const [startingDaemon, setStartingDaemon] = useState(false);
+    const [searchError, setSearchError] = useState(null);
     const [selectedIndex, setSelectedIndex] = useState(0);
+    const [selectedIds, setSelectedIds] = useState(() => new Set());
     const [toast, setToast] = useState(null);
     const [showSettings, setShowSettings] = useState(false);
-    const [showConfirm, setShowConfirm] = useState(false);
-    const [theme] = useState(() => {
-        const stored = localStorage.getItem("theme");
-        if (stored) return stored;
-        return window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light";
-    });
+    const [showCheatSheet, setShowCheatSheet] = useState(false);
+    const [confirm, setConfirm] = useState(null); // { message, confirmLabel?, onConfirm }
     const [ctxMenu, setCtxMenu] = useState(null); // { item, x, y }
-    const [qrText, setQrText] = useState(null); // text to generate QR for
+    const [qrText, setQrText] = useState(null);
     const [snippetInitContent, setSnippetInitContent] = useState(null);
-    const [showPreview, setShowPreview] = useState(() => localStorage.getItem("showPreview") === "true");
-    const [previewItem, setPreviewItem] = useState(null);
-    const [selectedIds, setSelectedIds] = useState(new Set());
-    const [appConfig, setAppConfig] = useState(null);
-    const offset = useRef(0);
-    const LIMIT = 30;
+    const [now, setNow] = useState(() => Date.now());
 
-    // Resolve "auto" theme based on OS preference
-    const resolveTheme = (t) => {
-        if (t !== "auto") return t;
-        return window.matchMedia?.("(prefers-color-scheme: light)")?.matches
-            ? "catppuccin-latte"
-            : "catppuccin-mocha";
-    };
+    const showPreview = prefs.showPreview;
+    const searchRef = useRef(null);
+    const listRef = useRef(null);
+    /** Key handler registered by the active non-clipboard tab (grid / list navigation). */
+    const tabKeysRef = useRef(null);
 
-    // Apply theme + accent to DOM
-    useEffect(() => {
-        document.documentElement.setAttribute("data-theme", resolveTheme(theme));
-        localStorage.setItem("theme", theme);
-        // Set --list-width CSS var from stored window width
-        const baseW = parseInt(localStorage.getItem("windowWidth")) || 420;
-        document.documentElement.style.setProperty("--list-width", baseW + "px");
-    }, [theme]);
+    const filteredItems = useMemo(() => filterItems(items, filterType), [items, filterType]);
+    const listVisible = activeTab === "clipboard" && connection.status !== "offline" && connection.status !== "error" && !searchError;
 
-    // Apply accent color override from localStorage
-    useEffect(() => {
-        const accent = localStorage.getItem("accent_color") || "auto";
-        if (accent !== "auto") {
-            document.documentElement.style.setProperty("--accent", accent);
-            // Compute lighter/darker for hover/active
-            document.documentElement.style.setProperty("--accent-hover", accent + "cc");
-            document.documentElement.style.setProperty("--accent-active", accent);
-            document.documentElement.style.setProperty("--accent-glow", accent + "4d");
-            document.documentElement.style.setProperty("--border-focus", accent + "80");
-        } else {
-            document.documentElement.style.removeProperty("--accent");
-            document.documentElement.style.removeProperty("--accent-hover");
-            document.documentElement.style.removeProperty("--accent-active");
-            document.documentElement.style.removeProperty("--accent-glow");
-            document.documentElement.style.removeProperty("--border-focus");
-        }
-    }, [theme]); // re-apply when theme changes
-
-    // Listen for OS theme changes when in "auto" mode
-    useEffect(() => {
-        const mq = window.matchMedia?.("(prefers-color-scheme: light)");
-        if (!mq) return;
-        const handler = () => {
-            if (localStorage.getItem("theme") === "auto") {
-                document.documentElement.setAttribute("data-theme", resolveTheme("auto"));
-            }
-        };
-        mq.addEventListener("change", handler);
-        return () => mq.removeEventListener("change", handler);
-    }, []);
-
-    // Store latest values in refs so the document-level keydown handler
-    // always sees current state without needing to re-attach the listener.
+    // ── Refs mirroring state, so long-lived handlers never go stale ──
     const itemsRef = useRef(items);
+    const visibleItemsRef = useRef(filteredItems);
     const selectedIndexRef = useRef(selectedIndex);
+    const selectedIdRef = useRef(null);
+    const selectedIdsRef = useRef(selectedIds);
     const searchQueryRef = useRef(searchQuery);
+    const isRegexRef = useRef(isRegex);
+    const filterTypeRef = useRef(filterType);
+    const activeTabRef = useRef(activeTab);
+    const vimModeRef = useRef(vimMode);
+    const connectionRef = useRef(connection);
     useEffect(() => { itemsRef.current = items; }, [items]);
+    useEffect(() => { visibleItemsRef.current = listVisible ? filteredItems : []; }, [filteredItems, listVisible]);
     useEffect(() => { selectedIndexRef.current = selectedIndex; }, [selectedIndex]);
+    useEffect(() => { selectedIdsRef.current = selectedIds; }, [selectedIds]);
     useEffect(() => { searchQueryRef.current = searchQuery; }, [searchQuery]);
+    useEffect(() => { isRegexRef.current = isRegex; }, [isRegex]);
+    useEffect(() => { filterTypeRef.current = filterType; }, [filterType]);
+    useEffect(() => { activeTabRef.current = activeTab; }, [activeTab]);
+    useEffect(() => { vimModeRef.current = vimMode; }, [vimMode]);
+    useEffect(() => { connectionRef.current = connection; }, [connection]);
 
-    const fetchItems = useCallback(
-        async (reset = false, preserveLength = false) => {
-            if (loadingRef.current) return;
-            loadingRef.current = true;
-            // Don't show loading spinner for background auto-refreshes
-            if (!preserveLength) setLoading(true);
-            try {
-                let currentOffset = offset.current;
-                let fetchLimit = LIMIT;
-
-                if (reset) {
-                    if (preserveLength && itemsRef.current.length > LIMIT) {
-                        // Background refresh: preserve all loaded items
-                        fetchLimit = itemsRef.current.length;
-                        currentOffset = 0;
-                    } else {
-                        currentOffset = 0;
-                        offset.current = 0;
-                    }
-                }
-
-                let result;
-                if (searchQuery.trim()) {
-                    if (isRegex) {
-                        result = await invoke("search_items_regex", {
-                            pattern: searchQuery,
-                            limit: fetchLimit,
-                            offset: currentOffset,
-                        });
-                    } else {
-                        result = await invoke("search_items", {
-                            query: searchQuery,
-                            limit: fetchLimit,
-                            offset: currentOffset,
-                        });
-                    }
-                } else {
-                    result = await invoke("get_items", {
-                        offset: currentOffset,
-                        limit: fetchLimit,
-                    });
-                }
-
-                if (result) {
-                    if (reset) {
-                        setItems(result.items || []);
-                        if (preserveLength) {
-                            offset.current = (result.items || []).length;
-                        } else {
-                            offset.current = fetchLimit;
-                        }
-                    } else {
-                        setItems((prev) => {
-                            const newItems = result.items || [];
-                            const seen = new Set(prev.map(i => i.id));
-                            const additions = newItems.filter(i => !seen.has(i.id));
-                            return [...prev, ...additions];
-                        });
-                        offset.current += fetchLimit;
-                    }
-                    setTotal(result.total || 0);
-                }
-            } catch (err) {
-                console.error("Failed to fetch items:", err);
-            } finally {
-                loadingRef.current = false;
-                setLoading(false);
-            }
-        },
-        [searchQuery, isRegex]
-    );
-
-    const fetchItemsRef = useRef(fetchItems);
-    useEffect(() => { fetchItemsRef.current = fetchItems; }, [fetchItems]);
-
-    // Initial load
-    // Load app config for smart features
-    useEffect(() => {
-        invoke("get_config").then(setAppConfig).catch(() => {});
-    }, []);
-
-    useEffect(() => {
-        fetchItems(true);
-        fetchStatus();
-
-        // Listen for push-based clipboard-updated events from the daemon (#13)
-        let unlisten;
-        const setupListener = async () => {
-            unlisten = await listen("clipboard-updated", () => {
-                if (!searchQueryRef.current.trim()) {
-                    fetchItemsRef.current(true, true);
-                }
-                fetchStatus();
-            });
-        };
-        setupListener();
-
-        // Fallback polling every 5s in case events are missed
-        const interval = setInterval(() => {
-            if (!searchQueryRef.current.trim()) {
-                fetchItemsRef.current(true, true);
-            }
-            fetchStatus();
-        }, 5000);
-
-        return () => {
-            clearInterval(interval);
-            if (unlisten) unlisten();
-        };
-    }, []);
-
-    // Re-fetch on search change or regex toggle
-    useEffect(() => {
-        const timer = setTimeout(() => {
-            fetchItems(true);
-        }, 300);
-        return () => clearTimeout(timer);
-    }, [searchQuery, isRegex]);
-
-    const fetchStatus = async () => {
-        try {
-            const s = await invoke("get_status");
-            setStatus(s);
-        } catch (err) {
-            console.error("Status fetch failed:", err);
-        }
-    };
-
+    // ── Toast ──
     const toastTimer = useRef(null);
-    const showToast = (message) => {
-        setToast(message);
+    const showToast = useCallback((message, kind = "success") => {
+        if (!message) return;
+        setToast({ message: String(message), kind, id: Date.now() });
         if (toastTimer.current) clearTimeout(toastTimer.current);
-        toastTimer.current = setTimeout(() => setToast(null), 700);
-    };
+        toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
+    }, []);
+    useEffect(() => () => clearTimeout(toastTimer.current), []);
 
-    const hideWindow = async () => {
+    // ── Selection ──
+    /** Move the keyboard selection; remembers the item so a refresh can follow it. */
+    const select = useCallback((index) => {
+        const list = visibleItemsRef.current;
+        const clamped = Math.max(0, Math.min(index, list.length - 1));
+        selectedIndexRef.current = clamped;
+        // The top row means "newest", not a particular item: stay on top when new items arrive.
+        selectedIdRef.current = clamped > 0 ? list[clamped]?.id ?? null : null;
+        setSelectedIndex(clamped);
+    }, []);
+
+    const resetSelection = useCallback(() => {
+        selectedIdRef.current = null;
+        selectedIndexRef.current = 0;
+        setSelectedIndex(0);
+        if (listRef.current) listRef.current.scrollTop = 0;
+    }, []);
+
+    // Whenever the visible list changes (refresh, delete, filter), keep the
+    // selection on the same item if it is still there, otherwise clamp it.
+    useEffect(() => {
+        const id = selectedIdRef.current;
+        let index = id ? filteredItems.findIndex((item) => item.id === id) : -1;
+        if (index < 0) index = Math.max(0, Math.min(selectedIndexRef.current, filteredItems.length - 1));
+        selectedIdRef.current = index > 0 ? filteredItems[index]?.id ?? null : null;
+        selectedIndexRef.current = index;
+        setSelectedIndex(index);
+    }, [filteredItems]);
+
+    // A new search or filter is a new list: start from the top.
+    useEffect(() => {
+        resetSelection();
+    }, [searchQuery, isRegex, filterType, resetSelection]);
+
+    // ── Fetching ──
+    const requestIdRef = useRef(0);
+    const inFlightRef = useRef(false);
+
+    /** Work out why a request failed: daemon down, or just this request. */
+    const classifyFailure = useCallback(async (err, searching) => {
+        const text = String(err?.message ?? err);
         try {
-            const win = getCurrentWindow();
-            await win.hide();
-        } catch (err) {
-            console.error("Hide failed:", err);
+            const daemon = await invoke("daemon_status");
+            if (daemon && daemon.running === false) {
+                return { status: "offline", message: daemon.message || text };
+            }
+            if (daemon && daemon.running === true) {
+                return searching ? { searchError: text } : { status: "error", message: text };
+            }
+        } catch {
+            // Backend without daemon_status — fall through to the heuristic.
         }
-    };
+        return searching && isRegexRef.current ? { searchError: text } : { status: "offline", message: text };
+    }, []);
 
-    const pasteTimer = useRef(null);
-    const handlePaste = async (id) => {
+    /**
+     * mode "reset":   first page for the current query (shows the skeleton if the list is empty)
+     * mode "refresh": silent re-fetch of everything already loaded
+     * mode "more":    next page
+     */
+    const fetchItems = useCallback(async (mode = "reset") => {
+        if (mode !== "reset" && inFlightRef.current) return;
+        const id = ++requestIdRef.current;
+        inFlightRef.current = true;
+        const query = searchQueryRef.current;
+        const searching = Boolean(query.trim());
+
+        let offset = 0;
+        let limit = PAGE_SIZE;
+        if (mode === "refresh") limit = Math.max(PAGE_SIZE, itemsRef.current.length);
+        if (mode === "more") {
+            offset = itemsRef.current.length;
+            if (filterTypeRef.current !== "all") limit = FILTERED_PAGE_SIZE;
+            setLoadingMore(true);
+        }
+        if (mode === "reset") setLoading(true);
+
+        try {
+            let result;
+            if (!searching) {
+                result = await invoke("get_items", { offset, limit });
+            } else if (isRegexRef.current) {
+                result = await invoke("search_items_regex", { pattern: query, limit, offset });
+            } else {
+                result = await invoke("search_items", { query, limit, offset });
+            }
+            if (id !== requestIdRef.current) return; // superseded by a newer query
+            const fetched = Array.isArray(result?.items) ? result.items : [];
+            setItems((prev) => {
+                if (mode !== "more") return reconcileItems(prev, fetched);
+                const seen = new Set(prev.map((i) => i.id));
+                const additions = fetched.filter((i) => !seen.has(i.id));
+                return additions.length ? [...prev, ...additions] : prev;
+            });
+            setTotal(typeof result?.total === "number" ? result.total : fetched.length);
+            setSearchError(null);
+            setConnection((prev) => (prev.status === "ok" ? prev : { status: "ok", message: null }));
+        } catch (err) {
+            if (id !== requestIdRef.current) return;
+            console.error("Failed to fetch items:", err);
+            const failure = await classifyFailure(err, searching);
+            if (id !== requestIdRef.current) return;
+            if (failure.searchError) {
+                setSearchError(failure.searchError);
+            } else {
+                setSearchError(null);
+                setConnection((prev) =>
+                    prev.status === failure.status && prev.message === failure.message ? prev : failure
+                );
+            }
+        } finally {
+            if (id === requestIdRef.current) {
+                inFlightRef.current = false;
+                setLoading(false);
+                setLoadingMore(false);
+            }
+        }
+    }, [classifyFailure]);
+
+    // Fetch on mount and (debounced) whenever the clipboard query changes.
+    const firstFetch = useRef(true);
+    useEffect(() => {
+        if (activeTab !== "clipboard") return undefined;
+        if (firstFetch.current) {
+            firstFetch.current = false;
+            fetchItems("reset");
+            return undefined;
+        }
+        const timer = setTimeout(() => fetchItems("reset"), SEARCH_DEBOUNCE_MS);
+        return () => clearTimeout(timer);
+    }, [searchQuery, isRegex, activeTab, fetchItems]);
+
+    // The type filter is applied client-side, so a filtered view can be short
+    // (or empty) while matching items sit on pages not loaded yet: keep
+    // loading until there are enough rows to fill the list.
+    const hasMore = typeof total === "number" && items.length < total;
+    useEffect(() => {
+        if (
+            filterType !== "all" && hasMore && !loading && !loadingMore && listVisible &&
+            filteredItems.length < FILTERED_MIN_ROWS && items.length < FILTERED_SCAN_LIMIT
+        ) {
+            fetchItems("more");
+        }
+    }, [filterType, hasMore, loading, loadingMore, listVisible, filteredItems.length, items.length, fetchItems]);
+
+    // Push updates from the daemon, plus a polling fallback. While the daemon
+    // is unreachable the poll runs faster, so the list comes back by itself.
+    const offline = connection.status === "offline" || connection.status === "error";
+    useEffect(() => {
+        const refresh = () => {
+            if (document.hidden || activeTabRef.current !== "clipboard") return;
+            fetchItems("refresh");
+        };
+        let unlisten;
+        let cancelled = false;
+        Promise.resolve(listen("clipboard-updated", refresh))
+            .then((fn) => {
+                if (cancelled) fn?.();
+                else unlisten = fn;
+            })
+            .catch(() => {});
+        const interval = setInterval(refresh, offline ? OFFLINE_RETRY_MS : REFRESH_MS);
+        return () => {
+            cancelled = true;
+            clearInterval(interval);
+            unlisten?.();
+        };
+    }, [fetchItems, offline]);
+
+    // Once the daemon is back, pick up the config if it never loaded.
+    useEffect(() => {
+        if (connection.status === "ok" && configStatus === "error") reloadConfig();
+    }, [connection.status, configStatus, reloadConfig]);
+
+    // Keep relative times fresh.
+    useEffect(() => {
+        const timer = setInterval(() => setNow(Date.now()), 60_000);
+        return () => clearInterval(timer);
+    }, []);
+
+    const handleStartDaemon = useCallback(async () => {
+        setStartingDaemon(true);
+        try {
+            const result = await invoke("start_daemon");
+            if (result?.running) {
+                await fetchItems("reset");
+            } else {
+                setConnection({ status: "offline", message: result?.message || t("daemon.start_failed") });
+            }
+        } catch (err) {
+            setConnection({ status: "offline", message: String(err) });
+        } finally {
+            setStartingDaemon(false);
+        }
+    }, [fetchItems, t]);
+
+    // ── Window ──
+    const hideWindow = useCallback(async () => {
+        try {
+            await invoke("hide_overlay");
+        } catch {
+            // Backend without hide_overlay: plain hide.
+            try { await getCurrentWindow().hide(); } catch (err) { console.error("Hide failed:", err); }
+        }
+    }, []);
+
+    useWindowSize({
+        ready: configStatus === "ready",
+        width: ui.window_width,
+        height: ui.window_height,
+        previewOpen: showPreview,
+        previewWidth: prefs.previewWidth,
+    });
+
+    // Tell the backend when something that must survive focus loss is open.
+    const overlayPinned = useOverlayPinned();
+    const pinnedSent = useRef(false);
+    useEffect(() => {
+        if (pinnedSent.current === overlayPinned) return;
+        pinnedSent.current = overlayPinned;
+        invoke("set_overlay_pinned", { pinned: overlayPinned }).catch(() => {});
+    }, [overlayPinned]);
+
+    const focusSearch = useCallback(() => {
+        searchRef.current?.focus({ preventScroll: true });
+    }, []);
+
+    // Every time the overlay is shown it starts fresh: clipboard tab, empty
+    // search, first item selected, scrolled to the top, ready to type.
+    useEffect(() => {
+        let unlisten;
+        let cancelled = false;
+        const onShown = () => {
+            setActiveTab("clipboard");
+            activeTabRef.current = "clipboard";
+            setSearchQuery("");
+            searchQueryRef.current = "";
+            setFilterType("all");
+            setSelectedIds(new Set());
+            setCtxMenu(null);
+            setToast(null);
+            setNow(Date.now());
+            resetSelection();
+            fetchItems("refresh");
+            if (!hasOpenModal() && !vimModeRef.current) {
+                // After React has re-rendered the search bar for the clipboard tab.
+                requestAnimationFrame(focusSearch);
+            }
+        };
+        Promise.resolve(listen("overlay-shown", onShown))
+            .then((fn) => {
+                if (cancelled) fn?.();
+                else unlisten = fn;
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+            unlisten?.();
+        };
+    }, [fetchItems, resetSelection, focusSearch]);
+
+    // Typing is the primary interaction: the search box has focus on start,
+    // after every tab switch and whenever the last dialog / menu closes
+    // (vim mode starts in normal mode instead).
+    const anyModalOpen = useAnyModalOpen();
+    useEffect(() => {
+        // `anyModalOpen` re-runs this when a layer closes; the live check covers
+        // a layer that opened in the same commit (e.g. the snippet editor).
+        if (!anyModalOpen && !hasOpenModal() && !vimModeRef.current) focusSearch();
+    }, [activeTab, anyModalOpen, focusSearch]);
+
+    // ── Item actions ──
+    const handlePaste = useCallback(async (id) => {
         try {
             await invoke("paste_item", { id });
-            showToast("✅ Copied!");
-            // Auto-close after showing feedback
-            if (pasteTimer.current) clearTimeout(pasteTimer.current);
-            pasteTimer.current = setTimeout(() => hideWindow(), 500);
         } catch (err) {
-            showToast("❌ Failed");
             console.error("Paste failed:", err);
+            showToast(t("clipboard.copy_failed"), "error");
+            fetchItems("refresh"); // surfaces the offline state if that is the reason
+            return;
         }
-    };
+        try {
+            // Hides the overlay, refocuses the previous app and pastes there.
+            const outcome = await invoke("finish_paste");
+            if (outcome === "copied") showToast(t("clipboard.copied_press_paste"), "success");
+        } catch {
+            // Backend without finish_paste: the item is on the clipboard.
+            showToast(t("clipboard.copied"), "success");
+            hideWindow();
+        }
+    }, [fetchItems, hideWindow, showToast, t]);
 
-    const handlePin = async (id) => {
+    /** Put the item on the clipboard without closing or pasting. */
+    const handleCopyOnly = useCallback(async (id) => {
+        try {
+            await invoke("paste_item", { id });
+            showToast(t("clipboard.copied"), "success");
+        } catch {
+            showToast(t("clipboard.copy_failed"), "error");
+        }
+    }, [showToast, t]);
+
+    const handlePin = useCallback(async (id) => {
         try {
             await invoke("pin_item", { id });
-            setItems((prev) =>
-                prev.map((item) =>
-                    item.id === id ? { ...item, pinned: !item.pinned } : item
-                )
-            );
+            setItems((prev) => prev.map((item) => (item.id === id ? { ...item, pinned: !item.pinned } : item)));
+            fetchItems("refresh"); // pinned items sort first
         } catch (err) {
-            console.error("Pin failed:", err);
+            showToast(String(err), "error");
         }
-    };
+    }, [fetchItems, showToast]);
 
-    const handleDelete = async (id) => {
+    const handleDelete = useCallback(async (id) => {
         try {
             await invoke("delete_item", { id });
+            forgetThumbnail(id);
             setItems((prev) => prev.filter((item) => item.id !== id));
-            setTotal((t) => Math.max(0, t - 1));
+            setTotal((n) => (typeof n === "number" ? Math.max(0, n - 1) : n));
+            setSelectedIds((prev) => {
+                if (!prev.has(id)) return prev;
+                const next = new Set(prev);
+                next.delete(id);
+                return next;
+            });
         } catch (err) {
-            console.error("Delete failed:", err);
+            showToast(String(err), "error");
         }
-    };
+    }, [showToast]);
 
-    const handleLoadMore = () => {
-        if (items.length < total) {
-            fetchItems(false);
-        }
-    };
+    const handleLoadMore = useCallback(() => {
+        fetchItems("more");
+    }, [fetchItems]);
 
-    const handleClearAll = async () => {
-        // Actual clear logic (called after confirmation)
-        try {
-            await invoke("clear_all");
-            showToast("🗑️ Cleared!");
-            fetchItems(true);
-            fetchStatus();
-        } catch (err) {
-            // Fallback: delete items one by one
-            const unpinned = items.filter(i => !i.pinned);
-            for (const item of unpinned) {
+    const requestClearAll = useCallback(() => {
+        setConfirm({
+            message: t("confirm.clear_all"),
+            onConfirm: async () => {
                 try {
-                    await invoke("delete_item", { id: item.id });
-                } catch (_) { }
-            }
-            showToast("🗑️ Cleared!");
-            fetchItems(true);
-            fetchStatus();
-        }
-    };
+                    await invoke("clear_all");
+                    showToast(t("clipboard.cleared"), "success");
+                } catch (err) {
+                    showToast(String(err), "error");
+                }
+                fetchItems("reset");
+            },
+        });
+    }, [fetchItems, showToast, t]);
 
-    // Triggered by StatusBar — shows confirmation first (#41)
-    const requestClearAll = () => {
-        setShowConfirm(true);
-    };
-
-    const handleConfirmClear = () => {
-        setShowConfirm(false);
-        handleClearAll();
-    };
-
-    // Context menu handler
     const handleContextMenu = useCallback((e, item) => {
+        // Make the row the menu belongs to the selected one.
+        const index = visibleItemsRef.current.findIndex((it) => it.id === item.id);
+        if (index >= 0) select(index);
         setCtxMenu({ item, x: e.clientX, y: e.clientY });
-    }, []);
+    }, [select]);
 
-    // Update a single item in the list (after tag add/remove)
+    const closeCtxMenu = useCallback(() => setCtxMenu(null), []);
+
+    /** Replace one item in place (after tag / OCR changes). */
     const handleItemUpdate = useCallback((updated) => {
+        if (!updated?.id) return;
         setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
     }, []);
 
-    // Persist preview toggle & auto-resize window
-    useEffect(() => {
-        localStorage.setItem("showPreview", showPreview);
-        // Small delay on initial render to let Tauri window fully initialize
-        const timer = setTimeout(async () => {
-            try {
-                const { LogicalSize } = await import("@tauri-apps/api/dpi");
-                const win = getCurrentWindow();
-                const baseW = parseInt(localStorage.getItem("windowWidth")) || 420;
-                const baseH = parseInt(localStorage.getItem("windowHeight")) || 520;
-                const previewW = parseInt(localStorage.getItem("previewWidth")) || 380;
-                document.documentElement.style.setProperty("--list-width", baseW + "px");
-
-                // Try to get current height, fallback to stored height
-                let h = baseH;
-                try {
-                    const factor = await win.scaleFactor();
-                    const size = await win.innerSize();
-                    h = Math.round(size.height / factor);
-                } catch (_) {}
-
-                const totalW = showPreview ? baseW + previewW : baseW;
-                await win.setSize(new LogicalSize(totalW, h));
-            } catch (err) {
-                console.error("Preview resize failed:", err);
-            }
-        }, 150); // 150ms delay ensures window is ready on first mount
-        return () => clearTimeout(timer);
-    }, [showPreview]);
-
-    // Update preview item when selection changes
-    useEffect(() => {
-        if (showPreview && filteredItems[selectedIndex]) {
-            setPreviewItem(filteredItems[selectedIndex]);
-        }
-    }, [selectedIndex, showPreview, items, filterType]);
-
-    // Multi-select handlers
     const handleSelectToggle = useCallback((id) => {
         setSelectedIds((prev) => {
             const next = new Set(prev);
@@ -392,291 +517,390 @@ function App() {
     }, []);
 
     const handleSelectRange = useCallback((toIndex) => {
-        // Select from selectedIndex to toIndex inclusive
-        const from = Math.min(selectedIndex, toIndex);
-        const to = Math.max(selectedIndex, toIndex);
+        const list = visibleItemsRef.current;
+        const from = Math.min(selectedIndexRef.current, toIndex);
+        const to = Math.max(selectedIndexRef.current, toIndex);
         setSelectedIds((prev) => {
             const next = new Set(prev);
             for (let i = from; i <= to; i++) {
-                if (filteredItems[i]) next.add(filteredItems[i].id);
+                if (list[i]) next.add(list[i].id);
             }
             return next;
         });
-    }, [selectedIndex, items, filterType]);
+    }, []);
 
     const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
 
-    // Store selectedIds in ref for keyboard handler
-    const selectedIdsRef = useRef(selectedIds);
-    useEffect(() => { selectedIdsRef.current = selectedIds; }, [selectedIds]);
+    const togglePreview = useCallback(() => {
+        setPrefs((prev) => ({ showPreview: !prev.showPreview }));
+    }, [setPrefs]);
 
-    // ─── Global keyboard handler via keybinding context ───
-    // Uses refs so the handler always sees fresh state without re-attaching.
-    const showSettingsRef = useRef(showSettings);
-    const showCheatSheetRef = useRef(showCheatSheet);
-    const showConfirmRef = useRef(showConfirm);
-    const qrTextRef = useRef(qrText);
-    const ctxMenuRef = useRef(ctxMenu);
-    useEffect(() => { showSettingsRef.current = showSettings; }, [showSettings]);
-    useEffect(() => { showCheatSheetRef.current = showCheatSheet; }, [showCheatSheet]);
-    useEffect(() => { showConfirmRef.current = showConfirm; }, [showConfirm]);
-    useEffect(() => { qrTextRef.current = qrText; }, [qrText]);
-    useEffect(() => { ctxMenuRef.current = ctxMenu; }, [ctxMenu]);
+    const changeTab = useCallback((tab) => {
+        if (tab === activeTabRef.current) return;
+        activeTabRef.current = tab;
+        setActiveTab(tab);
+        // Each tab searches something different.
+        setSearchQuery("");
+        searchQueryRef.current = "";
+        setFilterType("all");
+        setSelectedIds(new Set());
+    }, []);
+
+    // ── Global keyboard handler ──
+    // One listener for the app; refs keep it current without re-attaching.
+    const actionsRef = useRef({});
+    useEffect(() => {
+        actionsRef.current = {
+            handlePaste, handleCopyOnly, handlePin, handleDelete, hideWindow, togglePreview,
+            changeTab, select, focusSearch, zoomIn, zoomOut, zoomReset, setPrefs, setVimState,
+        };
+    });
 
     useEffect(() => {
         const handleKeyDown = (e) => {
-            // Don't intercept keys when modals are open
-            if (showCheatSheetRef.current || showSettingsRef.current || showConfirmRef.current || qrTextRef.current || ctxMenuRef.current) return;
+            // Dialogs, panels and menus own the keyboard while they are open.
+            if (hasOpenModal() || e.defaultPrevented) return;
+            const actions = actionsRef.current;
+            const tab = activeTabRef.current;
+            const onList = tab === "clipboard";
+
+            // Left/Right inside a picker grid (plain arrows are otherwise the preview toggle).
+            if (!onList && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+                const el = document.activeElement;
+                const inOtherField = el && el !== searchRef.current && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
+                if (!inOtherField && tabKeysRef.current?.(e.key === "ArrowLeft" ? "left" : "right", e)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return;
+                }
+            }
 
             const result = resolveAction(e);
             if (!result) return;
+            const { action } = result;
 
-            const { action, preventDefault } = result;
-            if (preventDefault) {
+            // Nothing may act on a list that is not on screen.
+            if (!onList) {
+                if (LIST_ONLY_ACTIONS.has(action)) return;
+                if (NAV_ACTIONS.has(action)) {
+                    if (tabKeysRef.current?.(action, e)) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                    }
+                    return;
+                }
+            }
+
+            if (result.preventDefault) {
                 e.preventDefault();
                 e.stopPropagation();
             }
 
-            const curItems = itemsRef.current;
-            const curIdx = selectedIndexRef.current;
+            const list = visibleItemsRef.current;
+            const index = selectedIndexRef.current;
+            const current = list[index];
 
             switch (action) {
                 case "close_window":
                 case "exit_search":
                     if (selectedIdsRef.current.size > 0) {
                         setSelectedIds(new Set());
-                    } else if (document.activeElement?.tagName === "INPUT") {
-                        document.activeElement.blur();
-                        setVimState("normal");
+                    } else if (action === "exit_search") {
+                        document.activeElement?.blur?.();
+                        actions.setVimState("normal");
+                    } else if (searchQueryRef.current) {
+                        setSearchQuery("");
                     } else {
-                        hideWindow();
+                        actions.hideWindow();
                     }
                     break;
-                case "select_next":
-                    setSelectedIndex((i) => Math.min(i + 1, curItems.length - 1));
+                case "blur_input":
+                    document.activeElement?.blur?.();
                     break;
-                case "select_prev":
-                    setSelectedIndex((i) => Math.max(i - 1, 0));
+                case "type_to_search":
+                    actions.focusSearch();
                     break;
-                case "select_first":
-                    setSelectedIndex(0);
+                case "search_focus":
+                    actions.focusSearch();
                     break;
-                case "select_last":
-                    setSelectedIndex(Math.max(0, curItems.length - 1));
-                    break;
-                case "page_down":
-                    setSelectedIndex((i) => Math.min(i + 10, curItems.length - 1));
-                    break;
-                case "page_up":
-                    setSelectedIndex((i) => Math.max(i - 10, 0));
-                    break;
-                case "paste_selected":
-                    if (curItems[curIdx]) handlePaste(curItems[curIdx].id);
-                    break;
-                case "delete_selected":
-                    if (curItems[curIdx]) handleDelete(curItems[curIdx].id);
-                    break;
-                case "pin_selected":
-                    if (curItems[curIdx]) handlePin(curItems[curIdx].id);
-                    break;
-                case "copy_selected":
-                    if (curItems[curIdx]) handlePaste(curItems[curIdx].id);
-                    break;
-                case "search_focus": {
-                    const input = document.querySelector(".search-input");
-                    if (input) { input.focus(); setVimState("insert"); }
-                    break;
-                }
                 case "clear_search":
                     setSearchQuery("");
                     break;
+                case "select_next": actions.select(index + 1); break;
+                case "select_prev": actions.select(index - 1); break;
+                case "select_first": actions.select(0); break;
+                case "select_last": actions.select(list.length - 1); break;
+                case "page_down": actions.select(index + PAGE_JUMP); break;
+                case "page_up": actions.select(index - PAGE_JUMP); break;
+                case "paste_selected":
+                    if (current) actions.handlePaste(current.id);
+                    break;
+                case "copy_selected":
+                    if (current) actions.handleCopyOnly(current.id);
+                    break;
+                case "delete_selected":
+                    if (current) actions.handleDelete(current.id);
+                    break;
+                case "pin_selected":
+                    if (current) actions.handlePin(current.id);
+                    break;
                 case "toggle_preview":
-                    setShowPreview((p) => !p);
+                    actions.togglePreview();
                     break;
                 case "close_preview":
-                    setShowPreview(false);
+                    actions.setPrefs({ showPreview: false });
                     break;
                 case "context_menu":
-                    if (curItems[curIdx]) {
-                        // Simulate context menu at item position
-                        const el = document.querySelector(".clip-item.selected");
-                        if (el) {
-                            const rect = el.getBoundingClientRect();
-                            setCtxMenu({ item: curItems[curIdx], x: rect.right - 20, y: rect.top + 10 });
-                        }
+                    if (current) {
+                        const rect = listRef.current
+                            ?.querySelector(`[data-index="${index}"]`)
+                            ?.getBoundingClientRect();
+                        if (rect) setCtxMenu({ item: current, x: rect.left + 40, y: rect.top + 12 });
                     }
                     break;
-                case "select_all": {
-                    const allIds = new Set(curItems.map((it) => it.id));
-                    setSelectedIds(allIds);
-                    break;
-                }
-                case "tab_clipboard": setActiveTab("clipboard"); break;
-                case "tab_emojis": setActiveTab("emojis"); break;
-                case "tab_symbols": setActiveTab("symbols"); break;
-                case "tab_gifs": setActiveTab("gifs"); break;
-                case "tab_snippets": setActiveTab("snippets"); break;
-                case "tab_colors": setActiveTab("colors"); break;
-                case "show_cheatsheet":
-                    setShowCheatSheet(true);
+                case "select_all":
+                    setSelectedIds(new Set(list.map((it) => it.id)));
                     break;
                 case "vim_toggle_select":
-                    if (curItems[curIdx]) {
-                        const id = curItems[curIdx].id;
+                    if (current) {
                         setSelectedIds((prev) => {
                             const next = new Set(prev);
-                            if (next.has(id)) next.delete(id); else next.add(id);
+                            if (next.has(current.id)) next.delete(current.id);
+                            else next.add(current.id);
                             return next;
                         });
                     }
                     break;
-                case "zoom_in": zoomIn(); break;
-                case "zoom_out": zoomOut(); break;
-                case "zoom_reset": zoomReset(); break;
+                case "tab_next":
+                case "tab_prev": {
+                    const step = action === "tab_next" ? 1 : -1;
+                    const at = TAB_IDS.indexOf(tab);
+                    actions.changeTab(TAB_IDS[(at + step + TAB_IDS.length) % TAB_IDS.length]);
+                    break;
+                }
+                case "show_cheatsheet":
+                    setShowCheatSheet(true);
+                    break;
+                case "zoom_in": actions.zoomIn(); break;
+                case "zoom_out": actions.zoomOut(); break;
+                case "zoom_reset": actions.zoomReset(); break;
+                default:
+                    if (TAB_BY_ACTION[action]) actions.changeTab(TAB_BY_ACTION[action]);
             }
         };
 
         document.addEventListener("keydown", handleKeyDown, true);
         return () => document.removeEventListener("keydown", handleKeyDown, true);
-    }, [resolveAction, zoomIn, zoomOut, zoomReset]);
+    }, [resolveAction]);
 
-    // Clear search when switching tabs
-    const handleTabChange = (tab) => {
-        setActiveTab(tab);
-        setSearchQuery("");
-        if (tab !== "clipboard") setFilterType("all");
+    // ── Render ──
+    const searchPlaceholder = {
+        clipboard: t("search.placeholder_clipboard"),
+        emojis: t("search.placeholder_emojis"),
+        symbols: t("search.placeholder_symbols"),
+        gifs: t("search.placeholder_gifs"),
+        snippets: t("snippets.search"),
+    }[activeTab];
+
+    const previewItem = showPreview && listVisible ? filteredItems[selectedIndex] ?? null : null;
+    const renderClipboardBody = () => {
+        if (connection.status === "offline") {
+            return (
+                <DaemonOffline
+                    message={connection.message}
+                    starting={startingDaemon}
+                    onStart={handleStartDaemon}
+                    onRetry={() => fetchItems("reset")}
+                />
+            );
+        }
+        if (loading && items.length === 0 && !searchError && connection.status !== "error") {
+            return <ListSkeleton />;
+        }
+        if (searchError) {
+            return <EmptyState icon="alert" tone="warning" title={t("search.failed")} detail={searchError} />;
+        }
+        if (connection.status === "error") {
+            return (
+                <EmptyState icon="alert" tone="warning" title={t("clipboard.load_failed")} detail={connection.message}>
+                    <button type="button" className="btn" onClick={() => fetchItems("reset")}>
+                        <Icon name="refresh" /> {t("daemon.retry")}
+                    </button>
+                </EmptyState>
+            );
+        }
+        if (filteredItems.length === 0) {
+            if (searchQuery.trim()) {
+                return (
+                    <EmptyState icon="search" title={t("search.no_results")} detail={`“${searchQuery.trim()}”`}>
+                        <button type="button" className="btn" onClick={() => { setSearchQuery(""); focusSearch(); }}>
+                            {t("search.clear")}
+                        </button>
+                    </EmptyState>
+                );
+            }
+            if (filterType !== "all") {
+                return (
+                    <EmptyState
+                        icon="search"
+                        title={t("filters.none_match").replace("{filter}", t(FILTER_LABEL_KEYS[filterType]))}
+                    >
+                        {hasMore ? (
+                            <button type="button" className="btn" onClick={handleLoadMore} disabled={loadingMore}>
+                                {t("clipboard.load_more")}
+                            </button>
+                        ) : (
+                            <button type="button" className="btn" onClick={() => setFilterType("all")}>
+                                {t("filters.show_all")}
+                            </button>
+                        )}
+                    </EmptyState>
+                );
+            }
+            return <EmptyState icon="clipboard" title={t("clipboard.empty_title")} detail={t("clipboard.empty_sub")} />;
+        }
+        return (
+            <ClipboardList
+                items={filteredItems}
+                selectedIndex={selectedIndex}
+                now={now}
+                listRef={listRef}
+                onPaste={handlePaste}
+                onPin={handlePin}
+                onDelete={handleDelete}
+                onLoadMore={handleLoadMore}
+                loadingMore={loadingMore}
+                hasMore={hasMore}
+                onContextMenu={handleContextMenu}
+                selectedIds={selectedIds}
+                onSelectToggle={handleSelectToggle}
+                onSelectRange={handleSelectRange}
+                smartPaste={config?.features?.smart_paste ?? true}
+                redact={config?.features?.redact_sensitive ?? true}
+                onToast={showToast}
+                onItemUpdate={handleItemUpdate}
+            />
+        );
     };
 
-    // Client-side filtering for clipboard items
-    const filteredItems = items.filter((item) => {
-        if (filterType === "all") return true;
-        if (filterType === "pinned") return item.pinned;
-        if (filterType === "text") return item.content_type === "plain_text";
-        if (filterType === "image") return item.content_type === "image";
-        if (filterType === "html") return item.content_type === "html";
-        if (filterType === "uri") return item.content_type === "uri";
-        if (filterType === "files") return item.content_type === "files";
-        return true;
-    });
-
-    // Determine search placeholder based on active tab
-    const searchPlaceholder =
-        activeTab === "emojis"
-            ? t("search.placeholder_emojis")
-            : activeTab === "symbols"
-            ? t("search.placeholder_symbols")
-            : activeTab === "gifs"
-            ? t("search.placeholder_gifs")
-            : t("search.placeholder_clipboard");
+    const consumeSnippetInit = useCallback(() => setSnippetInitContent(null), []);
 
     return (
-        <div className={`app${showPreview ? " app-split" : ""}`} role="application" aria-label={t("app.title")}>
-            <div className="app-container">
-                <AppHeader
-                    onOpenSettings={() => setShowSettings(true)}
-                    onClearAll={requestClearAll}
-                    showPreview={showPreview}
-                    onTogglePreview={() => setShowPreview((p) => !p)}
+        <div className="app" role="application" aria-label={t("app.title")}>
+            <AppHeader
+                onOpenSettings={() => setShowSettings(true)}
+                onClearAll={requestClearAll}
+                showPreview={showPreview}
+                onTogglePreview={togglePreview}
+                onClose={hideWindow}
+            />
+
+            <TabBar activeTab={activeTab} onTabChange={changeTab} />
+
+            {activeTab !== "colors" && (
+                <SearchBar
+                    ref={searchRef}
+                    value={searchQuery}
+                    onChange={setSearchQuery}
+                    placeholder={searchPlaceholder}
+                    onFocus={handleSearchFocus}
+                    onBlur={handleSearchBlur}
+                    showRegex={activeTab === "clipboard"}
+                    isRegex={isRegex}
+                    onToggleRegex={() => setIsRegex((r) => !r)}
+                    error={activeTab === "clipboard" && Boolean(searchError)}
                 />
+            )}
 
-                <TabBar activeTab={activeTab} onTabChange={handleTabChange} />
-
-                {activeTab !== "colors" && (
-                    <SearchBar
-                        value={searchQuery}
-                        onChange={setSearchQuery}
-                        placeholder={searchPlaceholder}
-                        onFocus={handleSearchFocus}
-                        onBlur={handleSearchBlur}
-                        isRegex={isRegex && activeTab === "clipboard"}
-                        onToggleRegex={() => setIsRegex((r) => !r)}
-                    />
-                )}
-
-                <main role="main" aria-label={t("tabs." + activeTab)}>
-                    <div className="main-split">
-                        <div className="main-list">
+            <main
+                id="tab-panel"
+                className="app-main"
+                role="tabpanel"
+                aria-labelledby={`tab-${activeTab}`}
+                style={{ "--list-width": `${ui.window_width}px`, "--preview-width": `${prefs.previewWidth}px` }}
+            >
+                <div className="main-list">
                     {activeTab === "clipboard" && (
                         <>
-                            <FilterPills activeFilter={filterType} onFilterChange={setFilterType} />
-                            <ClipboardList
-                                items={filteredItems}
-                                selectedIndex={selectedIndex}
-                                onPaste={handlePaste}
-                                onPin={handlePin}
-                                onDelete={handleDelete}
-                                onLoadMore={handleLoadMore}
-                                loading={loading}
-                                hasMore={items.length < total}
-                                onContextMenu={handleContextMenu}
-                                selectedIds={selectedIds}
-                                onSelectToggle={handleSelectToggle}
-                                onSelectRange={handleSelectRange}
-                                config={appConfig}
-                                onToast={showToast}
-                                onItemUpdate={handleItemUpdate}
-                            />
+                            {connection.status !== "offline" && (
+                                <FilterPills activeFilter={filterType} onFilterChange={setFilterType} />
+                            )}
+                            {renderClipboardBody()}
                             <SelectionBar
                                 selectedIds={selectedIds}
                                 items={filteredItems}
                                 onClearSelection={clearSelection}
-                                onItemsChanged={() => fetchItems(true)}
+                                onItemsChanged={() => fetchItems("refresh")}
                                 onToast={showToast}
+                                onConfirm={setConfirm}
                             />
                         </>
                     )}
                     {activeTab === "emojis" && (
-                        <EmojiPicker searchQuery={searchQuery} onToast={showToast} />
+                        <EmojiPicker searchQuery={searchQuery} onToast={showToast} keysRef={tabKeysRef} />
                     )}
                     {activeTab === "symbols" && (
-                        <SymbolPicker searchQuery={searchQuery} onToast={showToast} />
+                        <SymbolPicker searchQuery={searchQuery} onToast={showToast} keysRef={tabKeysRef} />
                     )}
                     {activeTab === "gifs" && (
-                        <GifPicker searchQuery={searchQuery} onToast={showToast} />
+                        <GifPicker searchQuery={searchQuery} onToast={showToast} keysRef={tabKeysRef} />
                     )}
                     {activeTab === "snippets" && (
-                        <SnippetPicker searchQuery={searchQuery} onToast={showToast} initialContent={snippetInitContent} onConsumeInitContent={() => setSnippetInitContent(null)} />
+                        <SnippetPicker
+                            searchQuery={searchQuery}
+                            onToast={showToast}
+                            initialContent={snippetInitContent}
+                            onConsumeInitContent={consumeSnippetInit}
+                            onConfirm={setConfirm}
+                            keysRef={tabKeysRef}
+                        />
                     )}
-                    {activeTab === "colors" && (
-                        <ColorPicker onToast={showToast} />
-                    )}
-                        </div>
-                        {showPreview && activeTab === "clipboard" && (
-                            <Suspense fallback={<div className="preview-pane-loading">Loading…</div>}>
-                                <PreviewPane
-                                    item={previewItem}
-                                    onPaste={handlePaste}
-                                    onToast={showToast}
-                                    onItemUpdate={handleItemUpdate}
-                                />
-                            </Suspense>
-                        )}
-                    </div>
-                </main>
+                    {activeTab === "colors" && <ColorPicker onToast={showToast} />}
+                </div>
 
-                {vimMode && (
-                    <div className={`vim-mode-indicator vim-mode-${vimState}`}>
-                        -- {vimState === "insert" ? t("vim.insert_mode") : t("vim.normal_mode")} --
+                {showPreview && activeTab === "clipboard" && (
+                    <Suspense fallback={<aside className="preview-pane preview-empty"><div className="spinner" /></aside>}>
+                        <PreviewPane
+                            item={previewItem}
+                            onPaste={handlePaste}
+                            onToast={showToast}
+                            onItemUpdate={handleItemUpdate}
+                        />
+                    </Suspense>
+                )}
+            </main>
+
+            <Footer
+                count={filterType !== "all" ? filteredItems.length : undefined}
+                total={activeTab === "clipboard" && connection.status === "ok" ? total : undefined}
+                offline={offline}
+                vimMode={vimMode}
+                vimState={vimState}
+                unknown={activeTab === "clipboard" && connection.status === "unknown"}
+                showHints={activeTab === "clipboard" && listVisible && filteredItems.length > 0}
+            />
+
+            <div className="toast-region" aria-live="polite">
+                {toast && (
+                    <div key={toast.id} className={`toast toast-${toast.kind}`} role="status">
+                        <Icon name={toast.kind === "error" ? "alert" : toast.kind === "info" ? "info" : "check"} />
+                        <span>{toast.message}</span>
                     </div>
                 )}
-                <Footer />
             </div>
 
-            {toast && <div className="copy-toast" role="alert">{toast}</div>}
+            {showSettings && <SettingsPanel onClose={() => setShowSettings(false)} />}
 
-            {showSettings && (
-                <SettingsPanel
-                    onClose={() => setShowSettings(false)}
-                    zoom={zoom}
-                    onZoomChange={setZoom}
-                />
-            )}
-
-            {showConfirm && (
+            {confirm && (
                 <ConfirmDialog
-                    message={t("confirm.clear_all")}
-                    onConfirm={handleConfirmClear}
-                    onCancel={() => setShowConfirm(false)}
+                    message={confirm.message}
+                    confirmLabel={confirm.confirmLabel}
+                    onConfirm={() => {
+                        const run = confirm.onConfirm;
+                        setConfirm(null);
+                        run?.();
+                    }}
+                    onCancel={() => setConfirm(null)}
                 />
             )}
 
@@ -685,33 +909,24 @@ function App() {
                     item={ctxMenu.item}
                     x={ctxMenu.x}
                     y={ctxMenu.y}
-                    onClose={() => setCtxMenu(null)}
+                    onClose={closeCtxMenu}
                     onPin={handlePin}
                     onDelete={handleDelete}
                     onPaste={handlePaste}
                     onToast={showToast}
-                    onShowQr={(text) => setQrText(text)}
+                    onShowQr={setQrText}
                     onItemUpdate={handleItemUpdate}
                     onSaveAsSnippet={(item) => {
                         setSnippetInitContent(item.preview_text || item.content || "");
-                        setActiveTab("snippets");
-                        setCtxMenu(null);
+                        changeTab("snippets");
                     }}
                 />,
                 document.body
             )}
 
-            {qrText && (
-                <QrModal
-                    text={qrText}
-                    onClose={() => setQrText(null)}
-                    onToast={showToast}
-                />
-            )}
+            {qrText && <QrModal text={qrText} onClose={() => setQrText(null)} onToast={showToast} />}
 
-            {showCheatSheet && (
-                <CheatSheet onClose={() => setShowCheatSheet(false)} />
-            )}
+            {showCheatSheet && <CheatSheet onClose={() => setShowCheatSheet(false)} />}
         </div>
     );
 }

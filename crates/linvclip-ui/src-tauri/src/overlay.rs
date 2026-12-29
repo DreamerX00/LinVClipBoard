@@ -1,0 +1,362 @@
+//! Showing, hiding and focusing the overlay window, and pasting into the app
+//! the user came from.
+
+use shared::config::{AppConfig, UiConfig};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+
+/// A blur that arrives this soon after showing is the window manager
+/// settling focus, not the user clicking elsewhere.
+const BLUR_GRACE: Duration = Duration::from_millis(300);
+/// A toggle this soon after a blur-hide was caused by the same click (tray
+/// icon, shortcut pressed while another window was being focused): the
+/// overlay just closed, so it must not be reopened.
+const TOGGLE_DEBOUNCE: Duration = Duration::from_millis(350);
+
+/// Print overlay decisions to stderr when `LINVCLIP_DEBUG` is set — the
+/// quickest way to see why the overlay did or did not show, hide or paste.
+fn trace(message: impl FnOnce() -> String) {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ENABLED.get_or_init(|| std::env::var_os("LINVCLIP_DEBUG").is_some()) {
+        eprintln!("linvclip-ui[overlay]: {}", message());
+    }
+}
+
+/// A press on the title bar only counts as the start of a move if the
+/// focus loss follows this quickly.
+const DRAG_ARM_WINDOW: Duration = Duration::from_millis(1500);
+
+#[derive(Clone, Copy)]
+enum Drag {
+    None,
+    /// Title bar pressed; the compositor has not taken focus yet.
+    Armed(Instant),
+    /// The compositor is moving the window and holds the focus.
+    Moving,
+}
+
+pub struct OverlayState {
+    /// While true the overlay stays open when it loses focus (a dialog that
+    /// must survive the user switching windows is open).
+    pinned: AtomicBool,
+    /// Tracks a title-bar drag. On Wayland the compositor takes the keyboard
+    /// focus away for the duration of the move, which must not be mistaken
+    /// for the user leaving the overlay.
+    drag: Mutex<Drag>,
+    shown_at: Mutex<Option<Instant>>,
+    blur_hidden_at: Mutex<Option<Instant>>,
+    ui: Mutex<UiConfig>,
+    /// The window that had focus before the overlay opened.
+    #[cfg(windows)]
+    previous: Mutex<Option<platform::windows::focus::WindowHandle>>,
+}
+
+impl OverlayState {
+    pub fn new(ui: UiConfig) -> Self {
+        Self {
+            pinned: AtomicBool::new(false),
+            drag: Mutex::new(Drag::None),
+            shown_at: Mutex::new(None),
+            blur_hidden_at: Mutex::new(None),
+            ui: Mutex::new(ui),
+            #[cfg(windows)]
+            previous: Mutex::new(None),
+        }
+    }
+
+    pub fn ui(&self) -> UiConfig {
+        self.ui.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_ui(&self, ui: UiConfig) {
+        *self.ui.lock().unwrap_or_else(|e| e.into_inner()) = ui;
+    }
+
+    pub fn set_pinned(&self, pinned: bool) {
+        self.pinned.store(pinned, Ordering::SeqCst);
+    }
+
+    /// The title bar was pressed: a move may be about to start.
+    pub fn arm_drag(&self) {
+        trace(|| "title bar pressed".to_string());
+        *self.drag.lock().unwrap_or_else(|e| e.into_inner()) = Drag::Armed(Instant::now());
+    }
+
+    /// Focus was lost. Returns true when that is the start (or part) of a
+    /// title-bar drag and therefore not a reason to close.
+    fn blur_is_drag(&self) -> bool {
+        let mut drag = self.drag.lock().unwrap_or_else(|e| e.into_inner());
+        match *drag {
+            Drag::Armed(at) if at.elapsed() < DRAG_ARM_WINDOW => {
+                *drag = Drag::Moving;
+                true
+            }
+            Drag::Moving => true,
+            _ => {
+                *drag = Drag::None;
+                false
+            }
+        }
+    }
+
+    /// Focus came back: a move that was in progress is over. A focus event
+    /// that arrives before the move took focus away is not the end of it.
+    fn focus_returned(&self) {
+        let mut drag = self.drag.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*drag, Drag::Moving) {
+            trace(|| "drag finished".to_string());
+            *drag = Drag::None;
+        }
+    }
+}
+
+fn window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window("main")
+}
+
+fn state(app: &AppHandle) -> tauri::State<'_, OverlayState> {
+    app.state::<OverlayState>()
+}
+
+pub fn is_visible(app: &AppHandle) -> bool {
+    window(app)
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
+}
+
+/// Show the overlay, give it keyboard focus and tell the UI to reset itself.
+pub fn show(app: &AppHandle) {
+    let Some(win) = window(app) else { return };
+    trace(|| "show".to_string());
+    let st = state(app);
+
+    // Remember who had focus, so a pick can be pasted back there. Skipped
+    // when the overlay itself is already in front.
+    #[cfg(windows)]
+    {
+        use platform::windows::focus;
+        let ours = win
+            .hwnd()
+            .ok()
+            .map(|h| focus::WindowHandle::from_raw(h.0 as isize));
+        let current = focus::foreground_window();
+        if current.is_some() && current != ours {
+            *st.previous.lock().unwrap_or_else(|e| e.into_inner()) = current;
+        }
+    }
+
+    position_window(&win, &st.ui());
+    let _ = win.show();
+    let _ = win.unminimize();
+    let _ = win.set_focus();
+    // On GTK the focus request is dropped while the window is not mapped
+    // yet, and mapping happens on the next main-loop turn — ask again once
+    // the window is up.
+    #[cfg(unix)]
+    {
+        let win = win.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            if win.is_visible().unwrap_or(false) {
+                let _ = win.set_focus();
+            }
+        });
+    }
+    *st.shown_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    let _ = app.emit("overlay-shown", ());
+}
+
+/// Hide the overlay. With `restore_focus` the previously focused window gets
+/// keyboard focus back (Windows does not reliably do that on its own for a
+/// window that is hidden rather than closed).
+pub fn hide(app: &AppHandle, restore_focus: bool) {
+    let Some(win) = window(app) else { return };
+    trace(|| format!("hide (restore_focus = {restore_focus})"));
+    let _ = win.hide();
+    #[cfg(windows)]
+    if restore_focus {
+        let previous = *state(app)
+            .previous
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(previous) = previous {
+            platform::windows::focus::restore_foreground(previous);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = restore_focus;
+}
+
+/// Show the overlay if it is hidden, hide it if it is visible.
+pub fn toggle(app: &AppHandle) {
+    if is_visible(app) {
+        // Visible but behind another window (possible with `hide_on_blur`
+        // off): bring it to the front instead of making it disappear.
+        let focused = window(app)
+            .and_then(|w| w.is_focused().ok())
+            .unwrap_or(true);
+        if focused {
+            hide(app, true);
+        } else {
+            show(app);
+        }
+        return;
+    }
+    let just_closed = state(app)
+        .blur_hidden_at
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some_and(|t| t.elapsed() < TOGGLE_DEBOUNCE);
+    if !just_closed {
+        show(app);
+    }
+}
+
+/// How long a focus loss has to last before the overlay closes. Shorter
+/// losses are the window system shuffling focus (a drag starting, a popup
+/// of our own mapping), not the user going elsewhere.
+const BLUR_CONFIRM: Duration = Duration::from_millis(140);
+
+/// The overlay lost focus: close it like a popup, unless told to stay.
+pub fn on_blur(app: &AppHandle) {
+    if state(app).blur_is_drag() {
+        trace(|| "focus lost: window is being dragged".to_string());
+        return;
+    }
+    if !should_close_on_blur(app) {
+        trace(|| "focus lost: ignored (pinned, settling or disabled)".to_string());
+        return;
+    }
+    trace(|| "focus lost: will close unless focus returns".to_string());
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(BLUR_CONFIRM).await;
+        let refocused = window(&app)
+            .and_then(|w| w.is_focused().ok())
+            .unwrap_or(false);
+        let st = state(&app);
+        let dragging = matches!(
+            *st.drag.lock().unwrap_or_else(|e| e.into_inner()),
+            Drag::Moving
+        );
+        if refocused || dragging || !should_close_on_blur(&app) {
+            trace(|| format!("focus loss cancelled (refocused = {refocused})"));
+            return;
+        }
+        *st.blur_hidden_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        // The user already focused something else; do not pull focus back.
+        hide(&app, false);
+    });
+}
+
+fn should_close_on_blur(app: &AppHandle) -> bool {
+    let st = state(app);
+    if !st.ui().hide_on_blur || st.pinned.load(Ordering::SeqCst) || !is_visible(app) {
+        return false;
+    }
+    let settling = st
+        .shown_at
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some_and(|t| t.elapsed() < BLUR_GRACE);
+    !settling
+}
+
+/// The overlay has focus (again): a title-bar drag, if any, is over.
+pub fn on_focus(app: &AppHandle) {
+    trace(|| "focus gained".to_string());
+    state(app).focus_returned();
+}
+
+/// Close the overlay after an item was put on the clipboard and paste it
+/// into the app the user came from. Returns `"pasted"` when the paste
+/// keystroke was sent, `"copied"` when the item is only on the clipboard.
+pub async fn finish_paste(app: &AppHandle) -> &'static str {
+    let auto_paste = state(app).ui().auto_paste;
+    hide(app, true);
+    if !auto_paste {
+        return "copied";
+    }
+
+    // Give the window manager time to hand focus to the previous window;
+    // a keystroke sent earlier lands in the closing overlay.
+    tokio::time::sleep(Duration::from_millis(if cfg!(windows) { 90 } else { 150 })).await;
+
+    let sent = tokio::task::spawn_blocking(|| {
+        use platform::InputSimulator;
+        #[cfg(windows)]
+        let simulator = platform::WindowsInputSimulator::new();
+        #[cfg(unix)]
+        let simulator = platform::UnixInputSimulator::new();
+        simulator.simulate_paste_shortcut().is_ok()
+    })
+    .await
+    .unwrap_or(false);
+
+    if sent {
+        "pasted"
+    } else {
+        "copied"
+    }
+}
+
+/// Place the window according to `ui.window_position`:
+/// `"mouse"` → just below the cursor, `"fixed"` → centred on the monitor
+/// that holds the cursor. Always clamped to that monitor.
+///
+/// Wayland compositors do not let clients position their windows, so there
+/// this is a no-op and the compositor decides.
+fn position_window(window: &WebviewWindow, ui: &UiConfig) {
+    let Ok(size) = window.outer_size() else {
+        let _ = window.center();
+        return;
+    };
+    let (w, h) = (size.width as i32, size.height as i32);
+
+    let (Ok(cursor), Ok(monitors)) = (window.cursor_position(), window.available_monitors()) else {
+        let _ = window.center();
+        return;
+    };
+    let (cx, cy) = (cursor.x as i32, cursor.y as i32);
+
+    let on_monitor = monitors.into_iter().find(|m| {
+        let (p, s) = (m.position(), m.size());
+        cx >= p.x && cx < p.x + s.width as i32 && cy >= p.y && cy < p.y + s.height as i32
+    });
+    let Some(monitor) = on_monitor else {
+        let _ = window.center();
+        return;
+    };
+
+    let (p, s) = (monitor.position(), monitor.size());
+    let (right, bottom) = (p.x + s.width as i32, p.y + s.height as i32);
+    let margin = 8;
+    let (x, y) = if ui.window_position == "mouse" {
+        // Below the cursor; above it when there is no room below.
+        let below = cy + 20;
+        let y = if below + h + margin > bottom {
+            cy - h - 20
+        } else {
+            below
+        };
+        (cx - w / 2, y)
+    } else {
+        (
+            p.x + (s.width as i32 - w) / 2,
+            p.y + (s.height as i32 - h) / 2,
+        )
+    };
+    // `max` last, so a window larger than the monitor stays anchored to its
+    // top-left corner instead of being pushed off-screen.
+    let x = x.min(right - w - margin).max(p.x + margin);
+    let y = y.min(bottom - h - margin).max(p.y + margin);
+
+    let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }));
+}
+
+/// Load the UI section of the config for a fresh [`OverlayState`].
+pub fn initial_ui() -> UiConfig {
+    AppConfig::load().ui
+}

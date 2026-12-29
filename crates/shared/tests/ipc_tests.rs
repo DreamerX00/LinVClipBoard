@@ -192,6 +192,7 @@ fn roundtrip_response_status() {
         uptime_secs: 100,
         total_items: 42,
         db_size_bytes: 8192,
+        revision: "42:0:2026-01-01T00:00:00Z".to_string(),
     };
     let json = serde_json::to_string(&resp).unwrap();
     let parsed: IpcResponse = serde_json::from_str(&json).unwrap();
@@ -200,6 +201,7 @@ fn roundtrip_response_status() {
             uptime_secs,
             total_items,
             db_size_bytes,
+            ..
         } => {
             assert_eq!(uptime_secs, 100);
             assert_eq!(total_items, 42);

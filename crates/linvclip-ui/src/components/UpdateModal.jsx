@@ -1,8 +1,10 @@
 import { useState, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-shell";
+import { openExternal } from "../utils/openExternal.js";
 import { useTranslation } from "../i18n/index.jsx";
+import Modal from "./Modal.jsx";
+import Icon from "./Icon.jsx";
 
 /**
  * UpdateModal — shown when a new version is available.
@@ -102,12 +104,8 @@ function UpdateModal({ updateInfo, onClose }) {
         }
     }, [savedPath]);
 
-    const handleVisitGithub = useCallback(async () => {
-        try {
-            await open(updateInfo.release_url);
-        } catch (_) {
-            window.open(updateInfo.release_url, "_blank");
-        }
+    const handleVisitGithub = useCallback(() => {
+        openExternal(updateInfo.release_url);
     }, [updateInfo]);
 
     /* Format bytes for display */
@@ -158,160 +156,162 @@ function UpdateModal({ updateInfo, onClose }) {
         });
     };
 
-    /* ── Ready-to-install popup (appears after download) ── */
+    /* ── Ready-to-install / installing / installed ── */
     if (stage === "ready_to_install" || stage === "installing" || stage === "installed") {
         return (
-            <div className="update-modal-overlay">
-                <div
-                    className="update-modal update-install-modal"
-                    role="dialog"
-                    aria-modal="true"
-                    onClick={(e) => e.stopPropagation()}
-                >
-                    {stage === "ready_to_install" && (
-                        <>
-                            <div className="update-install-header">
-                                <span className="update-install-icon">📦</span>
-                                <h2 className="update-modal-title">{t("update.ready_to_install")}</h2>
-                            </div>
-                            <div className="update-install-body">
-                                <p className="update-install-file">
-                                    {savedPath.split(/[\\/]/).pop()}
-                                    <span className="update-install-size">
-                                        {progress.total > 0 ? ` (${fmtBytes(progress.total)})` : ""}
-                                    </span>
-                                </p>
-                                <p className="update-install-desc">{t("update.install_desc")}</p>
-                            </div>
-                            <div className="update-modal-actions">
-                                <button className="update-btn-install" onClick={handleInstall}>
-                                    🚀 {t("update.install_now")}
-                                </button>
-                                <button className="update-btn-secondary" onClick={handleVisitGithub}>
-                                    🌐 {t("update.visit_github")}
-                                </button>
-                                <button className="update-btn-ghost" onClick={onClose}>
-                                    {t("update.install_later")}
-                                </button>
-                            </div>
-                        </>
-                    )}
+            <Modal
+                className="update-modal update-install-modal"
+                label={t("update.title")}
+                onClose={onClose}
+                closeOnBackdrop={false}
+                closeOnEscape={stage !== "installing"}
+            >
+                {stage === "ready_to_install" && (
+                    <>
+                        <div className="update-install-header">
+                            <Icon name="package" className="update-hero-icon" />
+                            <h2 className="modal-title">{t("update.ready_to_install")}</h2>
+                        </div>
+                        <div className="update-install-body">
+                            <p className="update-install-file">
+                                <span>{savedPath.split(/[\\/]/).pop()}</span>
+                                {progress.total > 0 && (
+                                    <span className="update-install-size"> ({fmtBytes(progress.total)})</span>
+                                )}
+                            </p>
+                            <p className="update-install-desc">{t("update.install_desc")}</p>
+                        </div>
+                        <div className="modal-actions modal-actions-stack">
+                            <button type="button" className="btn btn-primary" onClick={handleInstall} data-autofocus>
+                                <Icon name="rocket" /> {t("update.install_now")}
+                            </button>
+                            <button type="button" className="btn" onClick={handleVisitGithub}>
+                                <Icon name="external" /> {t("update.visit_github")}
+                            </button>
+                            <button type="button" className="btn btn-ghost" onClick={onClose}>
+                                {t("update.install_later")}
+                            </button>
+                        </div>
+                    </>
+                )}
 
-                    {stage === "installing" && (
-                        <>
-                            <div className="update-install-header">
-                                <div className="update-installing-spinner" />
-                                <h2 className="update-modal-title">{t("update.installing")}</h2>
-                            </div>
-                            <div className="update-install-body">
-                                <p className="update-install-desc">{t("update.installing_desc")}</p>
-                                <p className="update-install-hint">{t("update.installing_restart_hint")}</p>
-                            </div>
-                        </>
-                    )}
+                {stage === "installing" && (
+                    <>
+                        <div className="update-install-header">
+                            <div className="spinner" />
+                            <h2 className="modal-title">{t("update.installing")}</h2>
+                        </div>
+                        <div className="update-install-body">
+                            <p className="update-install-desc">{t("update.installing_desc")}</p>
+                            <p className="update-install-hint">{t("update.installing_restart_hint")}</p>
+                        </div>
+                    </>
+                )}
 
-                    {stage === "installed" && (
-                        <>
-                            <div className="update-install-header">
-                                <span className="update-install-icon">🎉</span>
-                                <h2 className="update-modal-title">{t("update.installed")}</h2>
-                            </div>
-                            <div className="update-install-body">
-                                <p className="update-install-success">{t("update.installed_desc")}</p>
-                            </div>
-                            <div className="update-modal-actions">
-                                <button className="update-btn-primary" onClick={onClose}>
-                                    {t("update.close")}
-                                </button>
-                            </div>
-                        </>
-                    )}
-                </div>
-            </div>
+                {stage === "installed" && (
+                    <>
+                        <div className="update-install-header">
+                            <Icon name="check" className="update-hero-icon update-hero-success" />
+                            <h2 className="modal-title">{t("update.installed")}</h2>
+                        </div>
+                        <div className="update-install-body">
+                            <p className="update-install-desc">{t("update.installed_desc")}</p>
+                        </div>
+                        <div className="modal-actions">
+                            <button type="button" className="btn btn-primary" onClick={onClose} data-autofocus>
+                                {t("update.close")}
+                            </button>
+                        </div>
+                    </>
+                )}
+            </Modal>
         );
     }
 
     /* ── Main modal (idle / downloading / error) ── */
     return (
-        <div className="update-modal-overlay" onClick={onClose}>
-            <div
-                className="update-modal"
-                role="dialog"
-                aria-modal="true"
-                aria-label={t("update.title")}
-                onClick={(e) => e.stopPropagation()}
-            >
-                {/* Header */}
-                <div className="update-modal-header">
-                    <span className="update-modal-icon">🚀</span>
-                    <div>
-                        <h2 className="update-modal-title">{t("update.title")}</h2>
-                        <span className="update-modal-version">
-                            v{updateInfo.current_version} → v{updateInfo.latest_version}
-                        </span>
-                    </div>
-                </div>
-
-                {/* Release notes */}
-                <div className="update-notes-scroll">
-                    <div className="update-notes">
-                        {renderNotes(updateInfo.release_notes)}
-                    </div>
-                </div>
-
-                {/* Progress bar */}
-                {stage === "downloading" && (
-                    <div className="update-progress-section">
-                        <div className="update-progress-track">
-                            <div
-                                className="update-progress-fill"
-                                style={{ width: `${progress.percent}%` }}
-                            />
-                        </div>
-                        <div className="update-progress-text">
-                            {fmtBytes(progress.downloaded)} / {progress.total > 0 ? fmtBytes(progress.total) : "…"}{" "}
-                            <span className="update-progress-pct">{progress.percent.toFixed(0)}%</span>
-                        </div>
-                    </div>
-                )}
-
-                {stage === "error" && (
-                    <div className="update-error-msg">⚠️ {errorMsg}</div>
-                )}
-
-                {/* Action buttons */}
-                <div className="update-modal-actions">
-                    {stage === "idle" && (
-                        <>
-                            <button className="update-btn-primary" onClick={handleDownload} disabled={!isWindows && !updateInfo.download_url}>
-                                ⬇ {t("update.download_now")}
-                            </button>
-                            <button className="update-btn-secondary" onClick={handleVisitGithub}>
-                                🌐 {t("update.visit_github")}
-                            </button>
-                            <button className="update-btn-ghost" onClick={onClose}>
-                                {t("update.cancel")}
-                            </button>
-                        </>
-                    )}
-                    {stage === "downloading" && (
-                        <button className="update-btn-ghost" disabled>
-                            {t("update.downloading")}
-                        </button>
-                    )}
-                    {stage === "error" && (
-                        <>
-                            <button className="update-btn-primary" onClick={handleDownload}>
-                                🔄 {t("update.retry")}
-                            </button>
-                            <button className="update-btn-ghost" onClick={onClose}>
-                                {t("update.close")}
-                            </button>
-                        </>
-                    )}
+        <Modal
+            className="update-modal"
+            label={t("update.title")}
+            onClose={onClose}
+            closeOnBackdrop={stage !== "downloading"}
+            closeOnEscape={stage !== "downloading"}
+        >
+            <div className="modal-header">
+                <Icon name="rocket" className="update-hero-icon" />
+                <div className="update-modal-heading">
+                    <h2 className="modal-title">{t("update.title")}</h2>
+                    <span className="update-modal-version">
+                        v{updateInfo.current_version} → v{updateInfo.latest_version}
+                    </span>
                 </div>
             </div>
-        </div>
+
+            <div className="update-notes scroll-area">
+                {renderNotes(updateInfo.release_notes)}
+            </div>
+
+            {stage === "downloading" && (
+                <div className="update-progress-section">
+                    <div
+                        className="progress-track"
+                        role="progressbar"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.round(progress.percent)}
+                    >
+                        <div className="progress-fill" style={{ width: `${progress.percent}%` }} />
+                    </div>
+                    <div className="update-progress-text">
+                        {fmtBytes(progress.downloaded)} / {progress.total > 0 ? fmtBytes(progress.total) : "…"}{" "}
+                        <span className="update-progress-pct">{progress.percent.toFixed(0)}%</span>
+                    </div>
+                </div>
+            )}
+
+            {stage === "error" && (
+                <div className="inline-error" role="alert">
+                    <Icon name="alert" /> <span>{errorMsg}</span>
+                </div>
+            )}
+
+            <div className="modal-actions modal-actions-stack">
+                {stage === "idle" && (
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn-primary"
+                            onClick={handleDownload}
+                            disabled={!isWindows && !updateInfo.download_url}
+                            data-autofocus
+                        >
+                            <Icon name="download" /> {t("update.download_now")}
+                        </button>
+                        <button type="button" className="btn" onClick={handleVisitGithub}>
+                            <Icon name="external" /> {t("update.visit_github")}
+                        </button>
+                        <button type="button" className="btn btn-ghost" onClick={onClose}>
+                            {t("update.cancel")}
+                        </button>
+                    </>
+                )}
+                {stage === "downloading" && (
+                    <button type="button" className="btn btn-ghost" disabled>
+                        {t("update.downloading")}
+                    </button>
+                )}
+                {stage === "error" && (
+                    <>
+                        <button type="button" className="btn btn-primary" onClick={handleDownload}>
+                            <Icon name="refresh" /> {t("update.retry")}
+                        </button>
+                        <button type="button" className="btn btn-ghost" onClick={onClose}>
+                            {t("update.close")}
+                        </button>
+                    </>
+                )}
+            </div>
+        </Modal>
     );
 }
 

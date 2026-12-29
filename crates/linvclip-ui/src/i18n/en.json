@@ -9,13 +9,18 @@
     "symbols": "Symbols",
     "gifs": "GIFs",
     "snippets": "Snippets",
-    "colors": "Colors"
+    "colors": "Colors",
+    "label": "Sections"
   },
   "search": {
     "placeholder_clipboard": "Search clipboard history...",
     "placeholder_emojis": "Search emojis...",
     "placeholder_symbols": "Search symbols...",
-    "placeholder_gifs": "Search KLIPY"
+    "placeholder_gifs": "Search KLIPY",
+    "clear": "Clear search",
+    "regex": "Regular expression search",
+    "no_results": "No matches",
+    "failed": "Search failed"
   },
   "filters": {
     "all": "All",
@@ -24,7 +29,10 @@
     "html": "HTML",
     "links": "Links",
     "files": "Files",
-    "pinned": "Pinned"
+    "pinned": "Pinned",
+    "label": "Filter by type",
+    "none_match": "No items in “{filter}”",
+    "show_all": "Show all"
   },
   "clipboard": {
     "empty_title": "No clipboard items yet",
@@ -36,7 +44,10 @@
     "inserted": "Inserted!",
     "copy_failed": "Failed",
     "cleared": "Cleared!",
-    "image_preview": "Clipboard image"
+    "image_preview": "Clipboard image",
+    "copied_press_paste": "Copied — press Ctrl+V to paste",
+    "load_failed": "Couldn't load clipboard history",
+    "load_more": "Load more"
   },
   "emoji": {
     "smileys_emotion": "Smileys & Emotion",
@@ -70,14 +81,6 @@
     "position_mouse": "Mouse",
     "size_zoom": "Size (Zoom)",
     "keyboard_shortcuts": "Keyboard Shortcuts",
-    "shortcut_instructions": "To open the app with a key (e.g. Super+V), create a shortcut in your Linux system:",
-    "shortcut_step1": "Go to Settings > Keyboard > Shortcuts",
-    "shortcut_step2": "Add a custom shortcut",
-    "shortcut_step3": "Name: Clipboard",
-    "close_to_save": "Close to save and apply.",
-    "apply": "Apply Settings",
-    "applied": "Settings applied!",
-    "advanced": "Advanced",
     "daemon": "Daemon",
     "poll_interval": "Poll interval (ms)",
     "log_level": "Log level",
@@ -117,7 +120,6 @@
     "clear_after_paste": "Clear clipboard after paste",
     "vim_mode": "Enable Vim-style navigation",
     "vim_mode_desc": "Use j/k to navigate, gg to jump to top, dd to delete, / to search, y to yank (paste)",
-    "keybinding_editor": "Keybinding Editor",
     "press_key": "Press a key…",
     "conflict_warning": "Key already bound to",
     "reset_defaults": "Reset to Defaults",
@@ -128,7 +130,21 @@
     "tab_features": "Features",
     "tab_advanced": "Advanced",
     "tray_items": "Tray Menu Items",
-    "tray_items_desc": "Number of recent items shown in system tray"
+    "tray_items_desc": "Number of recent items shown in system tray",
+    "behavior": "Behavior",
+    "auto_paste": "Paste automatically",
+    "auto_paste_desc": "After picking an item, paste it into the app you were using. When off, the item is only copied.",
+    "hide_on_blur": "Hide when focus is lost",
+    "hide_on_blur_desc": "Close the window when you click outside it.",
+    "launch_at_startup": "Launch at startup",
+    "launch_at_startup_desc": "Start LinVClipBoard in the tray when you sign in, so the shortcut is always ready.",
+    "autosave_hint": "Changes are saved automatically",
+    "load_failed": "Settings could not be loaded. Changes apply now but won't be saved.",
+    "win_preset_compact": "Compact",
+    "win_preset_default": "Default",
+    "win_preset_medium": "Medium",
+    "win_preset_large": "Large",
+    "win_preset_wide": "Wide"
   },
   "selection": {
     "count": "{n} selected",
@@ -147,7 +163,8 @@
     "clear_all": "Delete all non-pinned clipboard items? This cannot be undone.",
     "bulk_delete": "Delete selected items? This cannot be undone.",
     "confirm": "Delete",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "title": "Confirmation"
   },
   "status": {
     "items": "Items",
@@ -165,7 +182,8 @@
     "api_key_missing": "GIF search is unavailable: no API key is configured yet. Try again later.",
     "api_key_invalid": "The GIF service rejected this app's API key. It may have just been rotated - try again in a minute.",
     "network_error": "Couldn't reach the GIF service. Check your connection and retry.",
-    "categories_failed": "Couldn't load GIF categories."
+    "categories_failed": "Couldn't load GIF categories.",
+    "back": "Back to categories"
   },
   "context": {
     "copy": "Copy",
@@ -184,7 +202,13 @@
     "add_tag": "Add Tag",
     "remove_tags": "Remove Tags",
     "save_as_snippet": "Save as Snippet",
-    "ocr": "Extract Text (OCR)"
+    "ocr": "Extract Text (OCR)",
+    "base64_encode": "Base64 Encode",
+    "base64_decode": "Base64 Decode",
+    "url_encode": "URL Encode",
+    "url_decode": "URL Decode",
+    "convert": "Convert",
+    "tag_placeholder": "Tag name…"
   },
   "snippets": {
     "search": "Search snippets...",
@@ -208,13 +232,22 @@
     "deleted": "Snippet deleted!",
     "use_count": "uses",
     "no_snippets": "No snippets yet. Create your first one!",
-    "confirm_delete": "Delete snippet '{name}'?"
+    "confirm_delete": "Delete snippet '{name}'?",
+    "load_failed": "Couldn't load snippets",
+    "save_failed": "Couldn't save the snippet",
+    "no_results": "No snippets match",
+    "name_placeholder": "Email greeting"
   },
   "toast": {
     "copied_as": "Copied as",
     "word_count": "Word count",
     "invalid_json": "Invalid JSON",
-    "invalid_base64": "Invalid Base64"
+    "invalid_base64": "Invalid Base64",
+    "encode_failed": "Encoding failed",
+    "decode_failed": "Decoding failed",
+    "open_failed": "Couldn't open the link",
+    "tag_added": "Tag “{tag}” added",
+    "tag_removed": "Tag “{tag}” removed"
   },
   "update": {
     "title": "Update Available",
@@ -255,7 +288,8 @@
     "not_available": "Tesseract OCR is not installed",
     "no_text_found": "No text found in image",
     "save_as_item": "Save as Clipboard Item",
-    "button_label": "OCR"
+    "button_label": "OCR",
+    "extracted_copied": "Text extracted and copied"
   },
   "smart": {
     "email": "Email",
@@ -269,7 +303,8 @@
   },
   "security": {
     "sensitive_detected": "Sensitive content detected",
-    "click_to_reveal": "Click to reveal"
+    "click_to_reveal": "Click to reveal",
+    "sensitive_short": "Sensitive"
   },
   "vim": {
     "normal_mode": "NORMAL",
@@ -299,6 +334,65 @@
     "tab_symbols": "Tab: Symbols",
     "tab_gifs": "Tab: GIFs",
     "tab_snippets": "Tab: Snippets",
-    "tab_colors": "Tab: Colors"
+    "tab_colors": "Tab: Colors",
+    "cat_navigation": "Navigation",
+    "cat_actions": "Actions",
+    "cat_tabs": "Tabs",
+    "cat_zoom": "Zoom",
+    "next_tab": "Next tab",
+    "prev_tab": "Previous tab",
+    "jump_tab": "Jump to tab",
+    "toggle_select": "Toggle selection",
+    "zoom_in": "Zoom in",
+    "zoom_out": "Zoom out",
+    "zoom_reset": "Reset zoom"
+  },
+  "header": {
+    "clear_all": "Clear history",
+    "close": "Close"
+  },
+  "common": {
+    "loading": "Loading…"
+  },
+  "colors": {
+    "format": "Color format",
+    "presets": "Preset colors"
+  },
+  "daemon": {
+    "offline_title": "Clipboard service is not running",
+    "offline_desc": "History can't be shown until the background service (clipd) is reachable.",
+    "offline_short": "Service offline",
+    "start": "Start service",
+    "starting": "Starting…",
+    "start_failed": "The service did not start.",
+    "retry": "Retry",
+    "auto_retry": "Reconnecting automatically…"
+  },
+  "shortcut": {
+    "title": "Global shortcut",
+    "desc": "Opens LinVClipBoard from any application.",
+    "active": "Active",
+    "inactive": "Not registered",
+    "method": "Registered via",
+    "record": "Record shortcut",
+    "recording": "Press the new shortcut… (Esc to cancel)",
+    "cancel_recording": "Cancel",
+    "need_modifier": "Hold Ctrl, Alt, Shift or Super together with a key.",
+    "unsupported_key": "That key can't be used. Try a letter, digit, F-key or Space.",
+    "use_preset": "Use {keys}",
+    "use_default": "Reset to default"
+  },
+  "time": {
+    "now": "now",
+    "today": "Today",
+    "yesterday": "Yesterday"
+  },
+  "types": {
+    "plain_text": "Text",
+    "html": "HTML",
+    "image": "Image",
+    "rich_text": "Rich text",
+    "files": "Files",
+    "uri": "Link"
   }
 }

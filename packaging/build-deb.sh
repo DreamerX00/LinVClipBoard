@@ -303,7 +303,11 @@ enable_clipd() {
 
     # Remove duplicate user-level autostart entry to prevent double tray icons
     # (system-level /etc/xdg/autostart/ from the deb is the canonical one)
-    rm -f "${HOME_DIR}/.config/autostart/linvclipboard.desktop" 2>/dev/null || true
+    # An entry with Hidden=true is the user switching autostart off in
+    # Settings — keep that choice across upgrades.
+    if ! grep -qs '^Hidden=true' "${HOME_DIR}/.config/autostart/linvclipboard.desktop"; then
+        rm -f "${HOME_DIR}/.config/autostart/linvclipboard.desktop" 2>/dev/null || true
+    fi
 
     run_as systemctl --user daemon-reload 2>/dev/null || true
     run_as systemctl --user enable clipd.service 2>/dev/null || true

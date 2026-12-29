@@ -1,5 +1,9 @@
+//! Platform abstraction layer: the pieces of LinVClipBoard that have to talk
+//! to the OS directly (input simulation, autostart, clipboard-change
+//! notification, and on Windows the Win+V keyboard hook and focus handling).
+
 mod error;
-pub mod ipc;
+pub mod shortcut;
 mod traits;
 
 #[cfg(unix)]
@@ -9,22 +13,11 @@ pub mod unix;
 pub mod windows;
 
 pub use error::PlatformError;
-pub use traits::ClipboardMonitor;
-pub use traits::ClipboardProvider;
 pub use traits::InputSimulator;
-pub use traits::IpcListener;
-pub use traits::IpcStream;
-pub use traits::IpcTransport;
 pub use traits::ServiceManager;
 
 #[cfg(unix)]
-pub use unix::{
-    UnixClipboardMonitor, UnixClipboardProvider, UnixInputSimulator, UnixIpcTransport,
-    UnixServiceManager,
-};
+pub use unix::{ClipboardWatcher, UnixInputSimulator, UnixServiceManager};
 
 #[cfg(windows)]
-pub use windows::{
-    WindowsClipboardMonitor, WindowsClipboardProvider, WindowsInputSimulator, WindowsIpcTransport,
-    WindowsServiceManager,
-};
+pub use windows::{ClipboardWatcher, WindowsInputSimulator, WindowsServiceManager};

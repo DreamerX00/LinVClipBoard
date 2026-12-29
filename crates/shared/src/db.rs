@@ -157,7 +157,7 @@ impl Database {
             conn.query_row("SELECT COUNT(*) FROM clipboard_items", [], |row| row.get(0))?;
 
         let mut stmt = conn.prepare(
-            "SELECT id, content_type, content, preview_text, created_at, pinned, app_source, checksum, size_bytes
+            "SELECT id, content_type, content, preview_text, created_at, pinned, app_source, checksum, size_bytes, tags
              FROM clipboard_items
              ORDER BY pinned DESC, created_at DESC
              LIMIT ?1 OFFSET ?2",
@@ -198,7 +198,7 @@ impl Database {
         )?;
 
         let mut stmt = conn.prepare(
-            "SELECT c.id, c.content_type, c.content, c.preview_text, c.created_at, c.pinned, c.app_source, c.checksum, c.size_bytes
+            "SELECT c.id, c.content_type, c.content, c.preview_text, c.created_at, c.pinned, c.app_source, c.checksum, c.size_bytes, c.tags
              FROM clipboard_items c
              JOIN clipboard_fts f ON c.rowid = f.rowid
              WHERE clipboard_fts MATCH ?1
@@ -226,11 +226,8 @@ impl Database {
             Regex::new(pattern).map_err(|e| DbError::Other(format!("Invalid regex: {}", e)))?;
         let conn = self.pool.get()?;
 
-        let _total: u64 =
-            conn.query_row("SELECT COUNT(*) FROM clipboard_items", [], |row| row.get(0))?;
-
         let mut stmt = conn.prepare(
-            "SELECT id, content_type, content, preview_text, created_at, pinned, app_source, checksum, size_bytes
+            "SELECT id, content_type, content, preview_text, created_at, pinned, app_source, checksum, size_bytes, tags
              FROM clipboard_items
              ORDER BY pinned DESC, created_at DESC",
         )?;
@@ -239,15 +236,20 @@ impl Database {
             .query_map([], |row| Ok(row_to_item(row)))?
             .collect::<Result<Vec<_>, _>>()?;
 
-        let matched: Vec<ClipboardItem> = all_items
+        let all_matched: Vec<ClipboardItem> = all_items
             .into_iter()
             .filter(|item| re.is_match(&item.content) || re.is_match(&item.preview_text))
+            .collect();
+
+        // Total is the number of matches, not the size of this page —
+        // otherwise the UI can never tell that more pages exist.
+        let matched_total = all_matched.len() as u64;
+        let page = all_matched
+            .into_iter()
             .skip(offset as usize)
             .take(limit as usize)
             .collect();
-
-        let matched_total = matched.len() as u64;
-        Ok((matched, matched_total))
+        Ok((page, matched_total))
     }
 
     /// Get a single item by ID.
@@ -255,12 +257,40 @@ impl Database {
         let conn = self.pool.get()?;
 
         let mut stmt = conn.prepare(
-            "SELECT id, content_type, content, preview_text, created_at, pinned, app_source, checksum, size_bytes
+            "SELECT id, content_type, content, preview_text, created_at, pinned, app_source, checksum, size_bytes, tags
              FROM clipboard_items WHERE id = ?1",
         )?;
 
         stmt.query_row(params![id], |row| Ok(row_to_item(row)))
             .map_err(|_| DbError::NotFound(id.to_string()))
+    }
+
+    /// Resolve a full item ID or a unique prefix of one (the CLI lists the
+    /// first 8 characters) to the full ID.
+    pub fn resolve_id(&self, id_or_prefix: &str) -> DbResult<String> {
+        let wanted = id_or_prefix.trim();
+        // IDs are UUIDs: anything else can neither be an ID nor a safe LIKE
+        // pattern.
+        if wanted.is_empty() || !wanted.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+            return Err(DbError::NotFound(id_or_prefix.to_string()));
+        }
+        let conn = self.pool.get()?;
+        let mut stmt = conn
+            .prepare("SELECT id FROM clipboard_items WHERE id = ?1 OR id LIKE ?1 || '%' LIMIT 3")?;
+        let matches: Vec<String> = stmt
+            .query_map(params![wanted], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        match matches.as_slice() {
+            [] => Err(DbError::NotFound(id_or_prefix.to_string())),
+            [only] => Ok(only.clone()),
+            many => match many.iter().find(|m| m.as_str() == wanted) {
+                Some(exact) => Ok(exact.clone()),
+                None => Err(DbError::Other(format!(
+                    "'{}' matches more than one item; use more characters",
+                    wanted
+                ))),
+            },
+        }
     }
 
     /// Delete an item by ID. Removes associated blob file if it exists.
@@ -485,6 +515,24 @@ impl Database {
         Ok(count)
     }
 
+    /// A cheap fingerprint of the history: item count plus the newest
+    /// timestamp. It changes on insert, delete *and* on a duplicate being
+    /// bumped to the top, which the item count alone misses.
+    pub fn revision(&self) -> DbResult<String> {
+        let conn = self.pool.get()?;
+        let (count, newest, pinned): (i64, Option<String>, i64) = conn.query_row(
+            "SELECT COUNT(*), MAX(created_at), COALESCE(SUM(pinned), 0) FROM clipboard_items",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        Ok(format!(
+            "{}:{}:{}",
+            count,
+            pinned,
+            newest.unwrap_or_default()
+        ))
+    }
+
     /// Get the database file size in bytes.
     pub fn db_size(&self) -> DbResult<u64> {
         let conn = self.pool.get()?;
@@ -590,6 +638,7 @@ fn row_to_item(row: &rusqlite::Row) -> ClipboardItem {
         app_source: row.get(6).ok(),
         checksum: row.get(7).unwrap_or_default(),
         size_bytes: row.get::<_, i64>(8).unwrap_or(0) as u64,
+        tags: row.get(9).unwrap_or_else(|_| "[]".to_string()),
     }
 }
 
@@ -794,6 +843,57 @@ mod tests {
 
         let (items, _) = db.search("rust", 10, 0).unwrap();
         assert!(!items.is_empty());
+    }
+
+    #[test]
+    fn resolve_id_accepts_full_ids_and_unique_prefixes() {
+        let (db, _dir) = create_test_db();
+        let mut a = make_item("first");
+        a.id = "aaaa1111-0000-4000-8000-000000000001".to_string();
+        let mut b = make_item("second");
+        b.id = "aaaa2222-0000-4000-8000-000000000002".to_string();
+        db.insert(&a).unwrap();
+        db.insert(&b).unwrap();
+
+        assert_eq!(db.resolve_id(&a.id).unwrap(), a.id);
+        assert_eq!(db.resolve_id("aaaa1111").unwrap(), a.id);
+        assert_eq!(db.resolve_id("aaaa2").unwrap(), b.id);
+        // Ambiguous, unknown and non-ID input are all rejected.
+        assert!(db.resolve_id("aaaa").is_err());
+        assert!(db.resolve_id("ffff").is_err());
+        assert!(db.resolve_id("").is_err());
+        assert!(db.resolve_id("%").is_err());
+    }
+
+    #[test]
+    fn tags_and_revision_are_reported() {
+        let (db, _dir) = create_test_db();
+        let item = make_item("tag me");
+        db.insert(&item).unwrap();
+        let before = db.revision().unwrap();
+
+        let tagged = db.add_tag(&item.id, "work").unwrap();
+        assert_eq!(tagged.tags, r#"["work"]"#);
+        let (items, _) = db.list(0, 10).unwrap();
+        assert_eq!(items[0].tags, r#"["work"]"#);
+
+        // Re-copying the same content only bumps it — the revision must
+        // still change so the UI refreshes its order.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(!db.insert(&make_item("tag me")).unwrap());
+        assert_ne!(db.revision().unwrap(), before);
+    }
+
+    #[test]
+    fn regex_search_reports_total_matches_not_page_size() {
+        let (db, _dir) = create_test_db();
+        for i in 0..5 {
+            db.insert(&make_item(&format!("match-{i}"))).unwrap();
+        }
+        db.insert(&make_item("other")).unwrap();
+        let (page, total) = db.search_regex("^match-", 2, 0).unwrap();
+        assert_eq!(page.len(), 2);
+        assert_eq!(total, 5);
     }
 
     #[test]

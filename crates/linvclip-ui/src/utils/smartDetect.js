@@ -7,35 +7,35 @@ const PATTERNS = [
     {
         type: "email",
         label: "Email",
-        icon: "📧",
+        icon: "mail",
         regex: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/,
         action: (match) => ({ type: "mailto", url: `mailto:${match}` }),
     },
     {
         type: "phone",
         label: "Phone",
-        icon: "📞",
+        icon: "phone",
         regex: /(\+?\d{1,3}[-.\s]?)?\(?\d{2,4}\)?[-.\s]?\d{3,4}[-.\s]?\d{4}\b/,
         action: (match) => ({ type: "copy", value: match }),
     },
     {
         type: "url",
         label: "URL",
-        icon: "🔗",
+        icon: "link",
         regex: /^https?:\/\/\S+$/i,
         action: (match) => ({ type: "open", url: match }),
     },
     {
         type: "color",
         label: "Color",
-        icon: "🎨",
+        icon: "palette",
         regex: /#([0-9A-Fa-f]{3}){1,2}\b/,
         action: (match) => ({ type: "color", value: match }),
     },
     {
         type: "json",
         label: "JSON",
-        icon: "{ }",
+        icon: "braces",
         regex: /^[\s]*[{[]/,
         validate: (text) => {
             try { JSON.parse(text); return true; } catch { return false; }
@@ -45,21 +45,21 @@ const PATTERNS = [
     {
         type: "filepath",
         label: "Path",
-        icon: "📂",
+        icon: "folder",
         regex: /^(\/[\w.-]+)+\/?$/m,
         action: (match) => ({ type: "open_file", path: match }),
     },
     {
         type: "ip",
         label: "IP",
-        icon: "🌐",
+        icon: "server",
         regex: /\b(?:\d{1,3}\.){3}\d{1,3}\b/,
         action: (match) => ({ type: "copy", value: match }),
     },
     {
         type: "date",
         label: "Date",
-        icon: "📅",
+        icon: "calendar",
         regex: /\b\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2})?/,
         action: (match) => ({ type: "date", value: match }),
     },
@@ -68,6 +68,7 @@ const PATTERNS = [
 /**
  * Detect smart content types in text.
  * @param {string} text
+ * `icon` is an <Icon> name.
  * @returns {Array<{type: string, label: string, icon: string, match: string, action: object}>}
  */
 export function detectSmartContent(text) {

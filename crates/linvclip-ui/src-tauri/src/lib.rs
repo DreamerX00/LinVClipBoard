@@ -5,10 +5,13 @@ use shared::ipc::send_request;
 use shared::models::{ClipboardItem, IpcRequest, IpcResponse, Snippet};
 use tauri::Emitter;
 use tauri::Manager;
-use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use tauri_plugin_updater::UpdaterExt;
 
+mod control;
+mod daemon;
 mod gif;
+mod overlay;
+mod shortcut;
 
 #[derive(Serialize, Deserialize)]
 pub struct ItemsResult {
@@ -112,100 +115,187 @@ async fn paste_item(id: String) -> Result<String, String> {
     }
 }
 
-/// Write arbitrary text (emoji/symbol) directly to the system clipboard.
+/// Put `text` on the clipboard through the daemon.
+///
+/// The daemon is the long-lived clipboard owner: on X11 and Wayland content
+/// set by a short-lived handle disappears as soon as that handle is dropped,
+/// which is why copied emoji used to vanish. Falls back to setting it from
+/// this process when the daemon cannot be reached.
+pub(crate) async fn set_clipboard_text(text: String) -> Result<(), String> {
+    let socket = AppConfig::socket_path();
+    let request = IpcRequest::SetText { text: text.clone() };
+    match send_request(&socket, &request).await {
+        Ok(IpcResponse::Ok { .. }) => Ok(()),
+        Ok(IpcResponse::Error { message }) => Err(message),
+        _ => tokio::task::spawn_blocking(move || {
+            arboard::Clipboard::new()
+                .and_then(|mut clipboard| clipboard.set_text(text))
+                .map_err(|e| format!("Clipboard error: {}", e))
+        })
+        .await
+        .map_err(|e| e.to_string())?,
+    }
+}
+
+/// Write arbitrary text (emoji/symbol) to the system clipboard.
 #[tauri::command]
 async fn paste_raw_text(text: String) -> Result<String, String> {
-    let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("Clipboard error: {}", e))?;
-    clipboard
-        .set_text(&text)
-        .map_err(|e| format!("Failed to set clipboard: {}", e))?;
+    set_clipboard_text(text).await?;
     Ok("ok".to_string())
 }
 
 /// Type text into the previously focused application.
 ///
-/// 1. Hides the window so focus returns to the previous app.
-/// 2. Types the text using platform input simulation (enigo/SendInput on Windows,
+/// 1. Hides the overlay and gives focus back to the previous app.
+/// 2. Types the text with platform input simulation (SendInput on Windows,
 ///    wtype/xdotool/ydotool on Linux).
-/// 3. Falls back to clipboard copy if typing is unavailable.
+/// 3. If typing is unavailable, copies the text and tries the paste shortcut.
 ///
-/// Returns `"typed"` on success, `"copied"` when falling back to clipboard.
+/// Returns `"typed"` when the text reached the app, `"copied"` when it is
+/// only on the clipboard.
 #[tauri::command]
 async fn type_text(text: String, app: tauri::AppHandle) -> Result<String, String> {
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.hide();
-    }
-
+    overlay::hide(&app, true);
     tokio::time::sleep(std::time::Duration::from_millis(120)).await;
 
-    #[cfg(windows)]
-    {
-        use platform::InputSimulator;
-        let sim = platform::WindowsInputSimulator::new();
-        let _ = sim.type_text(&text);
+    let typed = {
+        let text = text.clone();
+        tokio::task::spawn_blocking(move || input_simulator().type_text(&text).is_ok())
+            .await
+            .unwrap_or(false)
+    };
+    if typed {
         return Ok("typed".to_string());
     }
 
+    set_clipboard_text(text).await?;
+    let pasted =
+        tokio::task::spawn_blocking(|| input_simulator().simulate_paste_shortcut().is_ok())
+            .await
+            .unwrap_or(false);
+    Ok(if pasted { "typed" } else { "copied" }.to_string())
+}
+
+fn input_simulator() -> Box<dyn platform::InputSimulator> {
+    #[cfg(windows)]
+    {
+        Box::new(platform::WindowsInputSimulator::new())
+    }
     #[cfg(unix)]
     {
-        if try_type_direct(&text) {
-            return Ok("typed".to_string());
-        }
-
-        let mut clipboard =
-            arboard::Clipboard::new().map_err(|e| format!("Clipboard error: {}", e))?;
-        clipboard
-            .set_text(&text)
-            .map_err(|e| format!("Failed to set clipboard: {}", e))?;
-
-        if try_paste_shortcut() {
-            return Ok("typed".to_string());
-        }
-
-        Ok("copied".to_string())
+        Box::new(platform::UnixInputSimulator::new())
     }
 }
 
-/// Try to type text directly into the currently focused window.
-#[cfg(unix)]
-fn try_type_direct(text: &str) -> bool {
-    // wtype — works on wlroots-based Wayland compositors (Sway, Hyprland, etc.)
-    if run_silent("wtype", &["--", text]) {
-        return true;
-    }
-    // xdotool — works on X11 and XWayland
-    if run_silent("xdotool", &["type", "--clearmodifiers", "--", text]) {
-        return true;
-    }
-    // ydotool — works on both X11 and Wayland (needs ydotoold)
-    if run_silent("ydotool", &["type", "--", text]) {
-        return true;
-    }
-    false
+/// Close the overlay after `paste_item` and paste into the previous app.
+/// Returns `"pasted"` or `"copied"` (clipboard set, no keystroke sent).
+#[tauri::command]
+async fn finish_paste(app: tauri::AppHandle) -> String {
+    overlay::finish_paste(&app).await.to_string()
 }
 
-/// Try to simulate Ctrl+V in the currently focused window.
-#[cfg(unix)]
-fn try_paste_shortcut() -> bool {
-    if run_silent("wtype", &["-M", "ctrl", "-P", "v", "-p", "v", "-m", "ctrl"]) {
-        return true;
-    }
-    if run_silent("xdotool", &["key", "--clearmodifiers", "ctrl+v"]) {
-        return true;
-    }
-    false
+/// Hide the overlay and return focus to the previous app.
+#[tauri::command]
+fn hide_overlay(app: tauri::AppHandle) {
+    overlay::hide(&app, true);
 }
 
-/// Run a command silently, returning true if it exits successfully.
-#[cfg(unix)]
-fn run_silent(program: &str, args: &[&str]) -> bool {
-    std::process::Command::new(program)
-        .args(args)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+/// Keep the overlay open while it is unfocused (a dialog is open).
+#[tauri::command]
+fn set_overlay_pinned(pinned: bool, state: tauri::State<'_, overlay::OverlayState>) {
+    state.set_pinned(pinned);
+}
+
+/// The user started dragging the window by its title bar; the focus loss
+/// that follows on Wayland must not close the overlay.
+#[tauri::command]
+fn overlay_drag_started(state: tauri::State<'_, overlay::OverlayState>) {
+    state.arm_drag();
+}
+
+/// Whether the clipboard daemon is reachable.
+#[tauri::command]
+async fn daemon_status() -> daemon::DaemonStatus {
+    daemon::DaemonStatus {
+        running: daemon::is_running().await,
+        message: None,
+    }
+}
+
+/// Start the clipboard daemon if needed and wait for it to answer.
+#[tauri::command]
+async fn start_daemon() -> daemon::DaemonStatus {
+    daemon::ensure_running().await
+}
+
+#[derive(Serialize)]
+pub struct PlatformInfo {
+    pub os: &'static str,
+    pub session: &'static str,
+    pub default_shortcut: String,
+}
+
+#[tauri::command]
+fn get_platform_info() -> PlatformInfo {
+    let os = if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    };
+    let session = if cfg!(windows) {
+        ""
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        "wayland"
+    } else if std::env::var_os("DISPLAY").is_some() {
+        "x11"
+    } else {
+        ""
+    };
+    PlatformInfo {
+        os,
+        session,
+        default_shortcut: shared::config::default_shortcut(),
+    }
+}
+
+/// The global shortcut and whether it is active.
+#[tauri::command]
+fn get_shortcut_status(
+    manager: tauri::State<'_, shortcut::ShortcutManager>,
+    overlay: tauri::State<'_, overlay::OverlayState>,
+) -> shortcut::ShortcutStatus {
+    manager
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .unwrap_or_else(|| shortcut::ShortcutStatus {
+            shortcut: overlay.ui().shortcut,
+            registered: false,
+            method: "manual".to_string(),
+            message: None,
+        })
+}
+
+/// Change the global shortcut: registers it right away and saves it.
+#[tauri::command]
+async fn set_shortcut(
+    shortcut: String,
+    app: tauri::AppHandle,
+) -> Result<shortcut::ShortcutStatus, String> {
+    let status = shortcut::apply(&app, &shortcut)?;
+
+    // Persist through the daemon (it owns the config file); fall back to
+    // writing the file directly when it is not running.
+    let mut config = get_config().await.unwrap_or_else(|_| AppConfig::load());
+    config.ui.shortcut = status.shortcut.clone();
+    app.state::<overlay::OverlayState>()
+        .set_ui(config.ui.clone());
+    if save_config_to_daemon(config.clone()).await.is_err() {
+        config
+            .save()
+            .map_err(|e| format!("Could not save the shortcut: {}", e))?;
+    }
+    Ok(status)
 }
 
 /// Toggle pin on an item.
@@ -259,15 +349,13 @@ async fn paste_as_plain_text(id: String) -> Result<String, String> {
     match send_request(&socket, &get_req).await {
         Ok(IpcResponse::Item(item)) => {
             let plain = if item.content_type == shared::models::ContentType::Html {
-                html2text::from_read(item.content.as_bytes(), 200).unwrap_or_default()
+                // A huge width: the default wraps the text at 200 columns,
+                // inserting line breaks the original never had.
+                html2text::from_read(item.content.as_bytes(), usize::MAX / 4).unwrap_or_default()
             } else {
                 item.content
             };
-            let mut clipboard =
-                arboard::Clipboard::new().map_err(|e| format!("Clipboard error: {}", e))?;
-            clipboard
-                .set_text(&plain)
-                .map_err(|e| format!("Clipboard set failed: {}", e))?;
+            set_clipboard_text(plain.trim_end().to_string()).await?;
             Ok("Pasted as plain text".to_string())
         }
         Ok(IpcResponse::Error { message }) => Err(message),
@@ -404,6 +492,7 @@ async fn get_status() -> Result<StatusResult, String> {
             uptime_secs,
             total_items,
             db_size_bytes,
+            ..
         }) => Ok(StatusResult {
             uptime_secs,
             total_items,
@@ -454,9 +543,7 @@ async fn get_config() -> Result<AppConfig, String> {
     }
 }
 
-/// Save configuration.
-#[tauri::command]
-async fn save_config(config: AppConfig) -> Result<String, String> {
+async fn save_config_to_daemon(config: AppConfig) -> Result<String, String> {
     let socket = AppConfig::socket_path();
     let request = IpcRequest::SaveConfig { config };
 
@@ -468,16 +555,77 @@ async fn save_config(config: AppConfig) -> Result<String, String> {
     }
 }
 
-/// Get a base64-encoded image for preview (#38).
+/// Save configuration and apply the parts this process owns right away
+/// (overlay behaviour, global shortcut).
 #[tauri::command]
-async fn get_image_base64(path: String) -> Result<String, String> {
-    let file_path = std::path::Path::new(&path);
-    if !file_path.exists() {
-        return Err("Image file not found".to_string());
+async fn save_config(config: AppConfig, app: tauri::AppHandle) -> Result<String, String> {
+    let ui = config.ui.clone();
+    let message = match save_config_to_daemon(config.clone()).await {
+        Ok(message) => message,
+        // Daemon down: still keep the user's settings.
+        Err(_) => config
+            .save()
+            .map(|()| "Config saved".to_string())
+            .map_err(|e| format!("Failed to write config: {}", e))?,
+    };
+
+    let state = app.state::<overlay::OverlayState>();
+    let shortcut_changed = state.ui().shortcut != ui.shortcut;
+    state.set_ui(ui.clone());
+    if shortcut_changed {
+        // An invalid shortcut is reported by `set_shortcut`; here the rest
+        // of the settings must still save.
+        let _ = shortcut::apply(&app, &ui.shortcut);
     }
-    let bytes = std::fs::read(file_path).map_err(|e| format!("Read failed: {}", e))?;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    Ok(format!("data:image/png;base64,{}", encoded))
+    Ok(message)
+}
+
+/// Only files inside the daemon's blob directory may be read by the
+/// webview; item contents are attacker-influenced (anything can be copied).
+fn checked_blob_path(path: &str) -> Result<std::path::PathBuf, String> {
+    let blob_dir = AppConfig::blob_dir()
+        .canonicalize()
+        .map_err(|_| "Image file not found".to_string())?;
+    let file = std::path::Path::new(path)
+        .canonicalize()
+        .map_err(|_| "Image file not found".to_string())?;
+    if file.starts_with(&blob_dir) && file.is_file() {
+        Ok(file)
+    } else {
+        Err("Image file not found".to_string())
+    }
+}
+
+/// Get a clipboard image as a `data:` URL. With `max_size` the image is
+/// scaled down so its longest edge is at most that many pixels — list rows
+/// only need a thumbnail, not a 4K screenshot each.
+#[tauri::command]
+async fn get_image_base64(path: String, max_size: Option<u32>) -> Result<String, String> {
+    let file = checked_blob_path(&path)?;
+    tokio::task::spawn_blocking(move || {
+        let bytes = match max_size {
+            Some(max) if max > 0 => thumbnail_png(&file, max.clamp(16, 4096))?,
+            _ => std::fs::read(&file).map_err(|e| format!("Read failed: {}", e))?,
+        };
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        Ok(format!("data:image/png;base64,{}", encoded))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// PNG bytes of `file` scaled to fit `max` × `max` (never enlarged).
+fn thumbnail_png(file: &std::path::Path, max: u32) -> Result<Vec<u8>, String> {
+    let image = image::open(file).map_err(|e| format!("Image read failed: {}", e))?;
+    if image.width() <= max && image.height() <= max {
+        return std::fs::read(file).map_err(|e| format!("Read failed: {}", e));
+    }
+    let small = image.thumbnail(max, max);
+    let mut out = Vec::new();
+    small
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .map_err(|e| format!("PNG encode failed: {}", e))?;
+    Ok(out)
 }
 
 /// Extract text from an image using Tesseract OCR (CLI).
@@ -487,16 +635,22 @@ async fn extract_text_from_image(
     image_path: String,
     lang: Option<String>,
 ) -> Result<String, String> {
-    let path = std::path::Path::new(&image_path);
-    if !path.exists() {
-        return Err("Image file not found".to_string());
-    }
+    let path = checked_blob_path(&image_path)?;
 
     #[cfg(unix)]
     {
-        let language = lang.unwrap_or_else(|| "eng".to_string());
+        // Language codes are passed to a command line: letters, digits,
+        // `_` and `+` (to combine languages) only.
+        let language = lang
+            .filter(|l| {
+                !l.is_empty()
+                    && l.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '+')
+            })
+            .unwrap_or_else(|| "eng".to_string());
         let output = tokio::process::Command::new("tesseract")
-            .args([&image_path, "stdout", "-l", &language])
+            .arg(&path)
+            .args(["stdout", "-l", &language])
             .output()
             .await
             .map_err(|e| {
@@ -522,7 +676,7 @@ async fn extract_text_from_image(
 
     #[cfg(windows)]
     {
-        let _ = lang;
+        let _ = (lang, path);
         Err("OCR via Tesseract is not available on Windows. Use the Windows Snipping Tool or a third-party OCR application.".to_string())
     }
 }
@@ -547,55 +701,36 @@ fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-/// Get the path to the clipd executable (same directory as this GUI).
-#[cfg_attr(unix, allow(dead_code))]
-fn get_clipd_path() -> std::path::PathBuf {
-    let mut path = std::env::current_exe().unwrap_or_default();
-    path.set_file_name("clipd");
-    path.set_extension("exe");
-    path
+fn autostart_manager() -> Box<dyn platform::ServiceManager> {
+    #[cfg(windows)]
+    {
+        Box::new(platform::WindowsServiceManager::new())
+    }
+    #[cfg(unix)]
+    {
+        Box::new(platform::UnixServiceManager::new())
+    }
 }
 
-/// Set whether clipd launches at user login (Windows: HKCU\...\Run).
+/// Set whether LinVClipBoard starts (hidden, in the tray) at login.
 #[tauri::command]
 async fn set_launch_at_startup(enabled: bool) -> Result<(), String> {
-    set_launch_at_startup_impl(enabled)
-}
-
-#[cfg(windows)]
-fn set_launch_at_startup_impl(enabled: bool) -> Result<(), String> {
-    use platform::ServiceManager;
-    let mgr = platform::WindowsServiceManager::new();
-    let clipd_path = get_clipd_path().to_string_lossy().to_string();
+    let manager = autostart_manager();
     if enabled {
-        mgr.register_autostart(&clipd_path)
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        manager.register_autostart(&exe.to_string_lossy())
     } else {
-        mgr.unregister_autostart()
+        manager.unregister_autostart()
     }
     .map_err(|e| e.to_string())
 }
 
-#[cfg(unix)]
-fn set_launch_at_startup_impl(_enabled: bool) -> Result<(), String> {
-    Err("Autostart management not available on this platform. Use systemctl --user.".to_string())
-}
-
-/// Check whether clipd launches at user login.
+/// Check whether LinVClipBoard starts at login.
 #[tauri::command]
 async fn is_launch_at_startup_enabled() -> Result<bool, String> {
-    is_launch_at_startup_enabled_impl()
-}
-
-#[cfg(windows)]
-fn is_launch_at_startup_enabled_impl() -> Result<bool, String> {
-    use platform::ServiceManager;
-    let mgr = platform::WindowsServiceManager::new();
-    mgr.is_autostart_enabled().map_err(|e| e.to_string())
-}
-
-#[cfg(unix)]
-fn is_launch_at_startup_enabled_impl() -> Result<bool, String> {
-    Ok(false)
+    autostart_manager()
+        .is_autostart_enabled()
+        .map_err(|e| e.to_string())
 }
 
 /// Timeout for the GitHub release lookup. A stalled connection would
@@ -1435,61 +1570,16 @@ async fn fetch_link_preview(url: String) -> Result<LinkPreview, String> {
     })
 }
 
-/// Position the window based on the configured mode.
-///
-/// - `"mouse"` → spawn near cursor on the active monitor, clamped to screen edges
-/// - `"fixed"` → center on the monitor that contains the cursor (or primary fallback)
-fn position_window(window: &tauri::WebviewWindow) {
-    let config = AppConfig::load();
-    let w = config.ui.window_width as i32;
-    let h = config.ui.window_height as i32;
-    let mode = config.ui.window_position.as_str();
-
-    if let Ok(cursor) = window.cursor_position() {
-        if let Ok(monitors) = window.available_monitors() {
-            for mon in monitors {
-                let pos = mon.position();
-                let size = mon.size();
-                let right = pos.x + size.width as i32;
-                let bottom = pos.y + size.height as i32;
-
-                if (cursor.x as i32) >= pos.x
-                    && (cursor.x as i32) < right
-                    && (cursor.y as i32) >= pos.y
-                    && (cursor.y as i32) < bottom
-                {
-                    let (x, y) = if mode == "mouse" {
-                        // Place near cursor, offset slightly, clamp to screen edges
-                        let raw_x = cursor.x as i32 - w / 2;
-                        let raw_y = cursor.y as i32 + 20; // 20px below cursor
-                        let cx = raw_x.max(pos.x + 8).min(right - w - 8);
-                        let cy = raw_y.max(pos.y + 8).min(bottom - h - 8);
-                        (cx, cy)
-                    } else {
-                        // "fixed" — center on the monitor
-                        let cx = pos.x + (size.width as i32 - w) / 2;
-                        let cy = pos.y + (size.height as i32 - h) / 2;
-                        (cx, cy)
-                    };
-
-                    let _ = window
-                        .set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }));
-                    return;
-                }
-            }
-        }
-    }
-
-    // Fallback: center on current monitor
-    let _ = window.center();
-}
-
 /// Refresh the tray menu with the latest clipboard items (count from config).
 async fn refresh_tray_menu(app: &tauri::AppHandle) {
     use shared::models::IpcResponse;
     use tauri::menu::{MenuBuilder, MenuItemBuilder};
 
-    let tray_limit = AppConfig::load().ui.tray_items.clamp(3, 15);
+    let tray_limit = app
+        .state::<overlay::OverlayState>()
+        .ui()
+        .tray_items
+        .clamp(3, 15);
     let socket = AppConfig::socket_path();
     let request = IpcRequest::List {
         offset: 0,
@@ -1502,10 +1592,10 @@ async fn refresh_tray_menu(app: &tauri::AppHandle) {
     };
 
     // Build the menu
-    let Ok(show_item) = MenuItemBuilder::with_id("toggle", "📋 Show / Hide").build(app) else {
+    let Ok(show_item) = MenuItemBuilder::with_id("toggle", "Show / Hide").build(app) else {
         return;
     };
-    let Ok(quit_item) = MenuItemBuilder::with_id("quit", "❌ Quit").build(app) else {
+    let Ok(quit_item) = MenuItemBuilder::with_id("quit", "Quit").build(app) else {
         return;
     };
 
@@ -1516,6 +1606,8 @@ async fn refresh_tray_menu(app: &tauri::AppHandle) {
             "plain_text" => "📝",
             "html" => "🌐",
             "image" => "🖼️",
+            "files" => "📁",
+            "uri" => "🔗",
             _ => "📋",
         };
 
@@ -1543,12 +1635,118 @@ async fn refresh_tray_menu(app: &tauri::AppHandle) {
     }
 }
 
+/// Exit the app. On Windows the daemon goes with it: there it has no
+/// service manager and no visible presence of its own, so leaving it running
+/// after "Quit" would keep recording the clipboard with nothing on screen.
+pub(crate) fn quit(app: &tauri::AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if cfg!(windows) {
+            daemon::shutdown().await;
+        }
+        // `exit` does not unwind the control server task, so its socket
+        // file would be left behind.
+        #[cfg(unix)]
+        let _ = std::fs::remove_file(AppConfig::ui_socket_path());
+        app.exit(0);
+    });
+}
+
+/// Rebuild the tray menu and notify the UI whenever the history changes.
+/// Also restarts the daemon if it disappears.
+async fn watch_history(app: tauri::AppHandle) {
+    let mut last_revision: Option<String> = None;
+    let mut misses = 0u32;
+    loop {
+        let socket = AppConfig::socket_path();
+        match send_request(&socket, &IpcRequest::Status).await {
+            Ok(IpcResponse::Status {
+                total_items,
+                revision,
+                ..
+            }) => {
+                misses = 0;
+                // Daemons older than 3.4 send no revision; fall back to the count.
+                let revision = if revision.is_empty() {
+                    total_items.to_string()
+                } else {
+                    revision
+                };
+                if last_revision.as_deref() != Some(revision.as_str()) {
+                    last_revision = Some(revision);
+                    let _ = app.emit("clipboard-updated", total_items);
+                    refresh_tray_menu(&app).await;
+                }
+            }
+            _ => {
+                misses += 1;
+                // Unreachable for ~5 s: it crashed or was never started.
+                if misses == 3 {
+                    let status = daemon::ensure_running().await;
+                    if let Some(message) = status.message {
+                        eprintln!("linvclip-ui: {message}");
+                    }
+                    last_revision = None;
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    use control::{Launch, UiCommand};
+
+    let launch = control::parse_args(std::env::args());
+    match launch {
+        Launch::Help => {
+            println!("{}", control::USAGE);
+            return;
+        }
+        Launch::Version => {
+            println!("linvclip-ui {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        _ => {}
+    }
+
+    // Single instance: if the app is already running, pass the request on.
+    let forwarded = match launch {
+        Launch::Command(command) => control::forward(command),
+        // A plain second launch toggles: desktop shortcuts created by hand
+        // for earlier versions run the bare command and expect exactly that.
+        Launch::Visible => control::forward(UiCommand::Toggle),
+        Launch::Hidden => control::forward(UiCommand::Ping),
+        Launch::Help | Launch::Version => unreachable!("handled above"),
+    };
+    if forwarded {
+        return;
+    }
+    // Nothing is running: "hide" and "quit" have nothing to do.
+    if matches!(
+        launch,
+        Launch::Command(UiCommand::Hide) | Launch::Command(UiCommand::Quit)
+    ) {
+        return;
+    }
+    let start_hidden = launch == Launch::Hidden;
+
+    // WebKitGTK's DMA-BUF renderer shows a blank or flickering window with
+    // the proprietary NVIDIA driver; this is the workaround WebKit documents.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+        && std::path::Path::new("/proc/driver/nvidia/version").exists()
+    {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(overlay::OverlayState::new(overlay::initial_ui()))
+        .manage(shortcut::ShortcutManager::default())
         .invoke_handler(tauri::generate_handler![
             get_items,
             search_items,
@@ -1557,6 +1755,15 @@ pub fn run() {
             paste_as_plain_text,
             paste_raw_text,
             type_text,
+            finish_paste,
+            hide_overlay,
+            set_overlay_pinned,
+            overlay_drag_started,
+            daemon_status,
+            start_daemon,
+            get_platform_info,
+            get_shortcut_status,
+            set_shortcut,
             pin_item,
             delete_item,
             bulk_delete,
@@ -1598,183 +1805,147 @@ pub fn run() {
             set_launch_at_startup,
             is_launch_at_startup_enabled,
         ])
-        .setup(|app| {
-            let window = app.get_webview_window("main").unwrap();
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let window = app
+                .get_webview_window("main")
+                .ok_or("main window missing from tauri.conf.json")?;
 
             // Clean up expired GIF cache files on startup
             std::thread::spawn(gif::cleanup_expired_gif_cache);
 
-            // On Windows, spawn clipd if not already running
-            #[cfg(windows)]
-            {
-                let clipd_path = get_clipd_path();
-                if clipd_path.exists() {
-                    let pipe_check = std::path::Path::new(r"\\.\pipe\LinVClipBoard");
-                    if !pipe_check.exists() {
-                        match std::process::Command::new(&clipd_path).spawn() {
-                            Ok(child) => {
-                                std::mem::forget(child);
-                                eprintln!("Started clipd from GUI");
-                            }
-                            Err(e) => {
-                                eprintln!("Failed to start clipd: {e}");
-                            }
-                        }
-                    }
-                } else {
-                    eprintln!("clipd.exe not found at {:?}", clipd_path);
-                }
-            }
+            // Answer `linvclip-ui --toggle` and second launches.
+            control::serve(handle.clone());
 
             // --- System Tray ---
             // NOTE: On Linux with AppIndicator, a menu is REQUIRED for the icon to appear.
             use tauri::menu::{MenuBuilder, MenuItemBuilder};
-            use tauri::tray::TrayIconBuilder;
+            use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-            // Build initial menu (will be refreshed with actual items shortly)
-            let show_item = MenuItemBuilder::with_id("toggle", "📋 Show / Hide").build(app)?;
-            let quit_item = MenuItemBuilder::with_id("quit", "❌ Quit").build(app)?;
+            let show_item = MenuItemBuilder::with_id("toggle", "Show / Hide").build(app)?;
+            let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
             let tray_menu = MenuBuilder::new(app)
                 .item(&show_item)
                 .separator()
                 .item(&quit_item)
                 .build()?;
 
-            let icon = app.default_window_icon().cloned().unwrap_or_else(|| {
-                tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png"))
-                    .expect("Failed to load tray icon")
-            });
+            let icon = match app.default_window_icon().cloned() {
+                Some(icon) => icon,
+                None => tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png"))?,
+            };
 
-            let tray_window = window.clone();
-            let _tray = TrayIconBuilder::with_id("main-tray")
+            TrayIconBuilder::with_id("main-tray")
                 .icon(icon)
                 .menu(&tray_menu)
                 .tooltip("LinVClipBoard")
-                .show_menu_on_left_click(true)
-                .on_menu_event(move |app, event| {
-                    let id = event.id().as_ref().to_string();
-                    match id.as_str() {
-                        "toggle" => {
-                            if let Some(win) = app.get_webview_window("main") {
-                                if let Ok(visible) = win.is_visible() {
-                                    if visible {
-                                        let _ = win.hide();
-                                    } else {
-                                        let _ = win.show();
-                                        let _ = win.set_focus();
-                                    }
-                                }
+                // Windows convention: left click opens the app, right click
+                // the menu. AppIndicator (Linux) only ever shows the menu.
+                .show_menu_on_left_click(!cfg!(windows))
+                .on_menu_event(|app, event| {
+                    let id = event.id().as_ref();
+                    match id {
+                        "toggle" => overlay::toggle(app),
+                        "quit" => quit(app),
+                        _ => {
+                            if let Some(item_id) = id.strip_prefix("paste_") {
+                                // Copy the item; the user pastes it where
+                                // they want. No window flashes up.
+                                let request = IpcRequest::Paste {
+                                    id: item_id.to_string(),
+                                };
+                                tauri::async_runtime::spawn(async move {
+                                    let _ = send_request(&AppConfig::socket_path(), &request).await;
+                                });
                             }
                         }
-                        "quit" => {
-                            app.exit(0);
-                        }
-                        _ if id.starts_with("paste_") => {
-                            let item_id = id.strip_prefix("paste_").unwrap().to_string();
-                            let app_handle = app.clone();
-                            tauri::async_runtime::spawn(async move {
-                                let socket = AppConfig::socket_path();
-                                let request = IpcRequest::Paste { id: item_id };
-                                let _ = send_request(&socket, &request).await;
-                                // Show window briefly for feedback, then hide
-                                if let Some(win) = app_handle.get_webview_window("main") {
-                                    let _ = win.show();
-                                    let _ = win.set_focus();
-                                    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
-                                    let _ = win.hide();
-                                }
-                            });
-                        }
-                        _ => {}
                     }
                 })
-                .on_tray_icon_event(move |_tray, event| {
-                    // Fallback for non-AppIndicator DEs (e.g., KDE, Sway)
-                    use tauri::tray::TrayIconEvent;
-                    if let TrayIconEvent::Click { .. } = event {
-                        if let Ok(visible) = tray_window.is_visible() {
-                            if visible {
-                                let _ = tray_window.hide();
-                            } else {
-                                let _ = tray_window.show();
-                                let _ = tray_window.set_focus();
-                            }
-                        }
+                .on_tray_icon_event(|tray, event| {
+                    // One toggle per click: the event fires for both press
+                    // and release.
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        overlay::toggle(tray.app_handle());
                     }
                 })
                 .build(app)?;
 
-            // --- Background task: refresh tray menu with latest 5 items ---
-            let app_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                    refresh_tray_menu(&app_handle).await;
-                }
-            });
-
-            // --- Intercept window close → hide to tray instead of quitting ---
-            let close_window = app.get_webview_window("main").unwrap();
-            let close_win_ref = close_window.clone();
-            close_window.on_window_event(move |event| {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            // --- Window behaviour: closing hides to the tray, losing focus
+            // dismisses the overlay like a popup. ---
+            let event_handle = handle.clone();
+            window.on_window_event(move |event| match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
-                    let _ = close_win_ref.hide();
+                    overlay::hide(&event_handle, true);
                 }
+                tauri::WindowEvent::Focused(false) => overlay::on_blur(&event_handle),
+                tauri::WindowEvent::Focused(true) => overlay::on_focus(&event_handle),
+                _ => {}
             });
 
-            // --- Global Shortcut: configurable (defaults to Ctrl+/) (#21) ---
-            use tauri_plugin_global_shortcut::ShortcutState;
-
-            let config = AppConfig::load();
-            let shortcut_str = config.ui.shortcut.clone();
-
-            let sc_win = app.get_webview_window("main").unwrap();
-            if let Err(e) = app.global_shortcut().on_shortcut(
-                shortcut_str.as_str(),
-                move |_app, _shortcut, event| {
-                    if event.state == ShortcutState::Pressed {
-                        if let Ok(visible) = sc_win.is_visible() {
-                            if visible {
-                                let _ = sc_win.hide();
-                            } else {
-                                position_window(&sc_win);
-                                let _ = sc_win.show();
-                                let _ = sc_win.set_focus();
-                            }
-                        }
-                    }
-                },
-            ) {
-                eprintln!(
-                    "Note: Could not register shortcut '{}': {}",
-                    shortcut_str, e
-                );
+            // --- Global shortcut ---
+            let configured = app.state::<overlay::OverlayState>().ui().shortcut;
+            let status = shortcut::apply(&handle, &configured).or_else(|e| {
+                eprintln!("linvclip-ui: invalid shortcut in config ({e}); using the default");
+                shortcut::apply(&handle, &shared::config::default_shortcut())
+            });
+            match status {
+                Ok(status) if !status.registered => eprintln!(
+                    "linvclip-ui: shortcut {} is not active: {}",
+                    status.shortcut,
+                    status.message.unwrap_or_default()
+                ),
+                Err(e) => eprintln!("linvclip-ui: no global shortcut: {e}"),
+                Ok(_) => {}
             }
 
-            // --- Background task: push clipboard-updated events to the UI (#13) ---
-            let event_handle = app.handle().clone();
+            // --- Daemon: start it if needed, then follow the history. ---
+            let watch_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
-                let mut last_total: u64 = 0;
-                loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                    let socket = AppConfig::socket_path();
-                    let req = IpcRequest::Status;
-                    if let Ok(IpcResponse::Status { total_items, .. }) =
-                        send_request(&socket, &req).await
-                    {
-                        if total_items != last_total {
-                            last_total = total_items;
-                            let _ = event_handle.emit("clipboard-updated", total_items);
-                        }
-                    }
+                let status = daemon::ensure_running().await;
+                if let Some(message) = status.message {
+                    eprintln!("linvclip-ui: {message}");
                 }
+                watch_history(watch_handle).await;
             });
+
+            if !start_hidden {
+                overlay::show(&handle);
+            }
 
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running LinVClipBoard");
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::thumbnail_png;
+
+    #[test]
+    fn thumbnails_shrink_large_images_and_keep_small_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("big.png");
+        image::RgbaImage::from_pixel(400, 200, image::Rgba([10, 20, 30, 255]))
+            .save(&big)
+            .unwrap();
+
+        let thumb = image::load_from_memory(&thumbnail_png(&big, 100).unwrap()).unwrap();
+        // Longest edge capped, aspect ratio kept.
+        assert_eq!((thumb.width(), thumb.height()), (100, 50));
+
+        // An image already within the limit is passed through untouched.
+        let original = std::fs::read(&big).unwrap();
+        assert_eq!(thumbnail_png(&big, 400).unwrap(), original);
+
+        assert!(thumbnail_png(&dir.path().join("missing.png"), 100).is_err());
+    }
 }
 
 #[cfg(test)]

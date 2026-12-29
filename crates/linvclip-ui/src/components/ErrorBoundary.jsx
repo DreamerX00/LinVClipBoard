@@ -29,13 +29,12 @@ class ErrorBoundary extends React.Component {
             return (
                 <div style={styles.container}>
                     <div style={styles.card}>
-                        <span style={styles.icon}>⚠️</span>
                         <h2 style={styles.title}>Something went wrong</h2>
                         <p style={styles.message}>
                             {this.state.error?.message || "An unexpected error occurred."}
                         </p>
                         <button style={styles.button} onClick={this.handleReload}>
-                            🔄 Reload App
+                            Reload App
                         </button>
                     </div>
                 </div>
@@ -63,11 +62,6 @@ const styles = {
         background: "rgba(35, 35, 55, 0.92)",
         border: "1px solid rgba(148, 163, 184, 0.12)",
         maxWidth: "360px",
-    },
-    icon: {
-        fontSize: "40px",
-        display: "block",
-        marginBottom: "12px",
     },
     title: {
         color: "#f1f5f9",

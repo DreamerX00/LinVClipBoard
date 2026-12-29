@@ -43,7 +43,10 @@ systemctl --user status clipd
 journalctl --user -u clipd -f   # live logs if anything looks off
 ```
 
-Press `Ctrl+/` to open the overlay.
+Press `Ctrl+/` to open the overlay. On GNOME the app registers that shortcut
+as a custom keybinding (visible under Settings → Keyboard → Custom
+Shortcuts). On other Wayland compositors bind `linvclip-ui --toggle` to a key
+yourself — Wayland does not let applications grab global shortcuts.
 
 ## Uninstall
 

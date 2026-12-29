@@ -614,10 +614,7 @@ pub async fn register_gif_share(slug: String, query: String) -> Result<String, S
 /// cannot offer several MIME types at once, so the URL is the standard.
 #[tauri::command]
 pub async fn copy_gif(url: String) -> Result<String, String> {
-    let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("Clipboard error: {}", e))?;
-    clipboard
-        .set_text(&url)
-        .map_err(|e| format!("Failed to set clipboard: {}", e))?;
+    crate::set_clipboard_text(url).await?;
     Ok("ok".to_string())
 }
 

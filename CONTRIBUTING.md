@@ -171,3 +171,43 @@ lives in `tauri.windows.conf.json`, which Tauri merges in only when the build
 target is Windows. Keep it that way — `tauri-build` validates
 `bundle.resources` at compile time, so listing `.exe` files in the base config
 breaks every Linux job with "resource path doesn't exist".
+
+## Running a development copy next to an installed one
+
+Set `LINVCLIP_INSTANCE` to any short name and the daemon, CLI and UI use
+their own config directory, data directory and IPC endpoint
+(`~/.config/linvclip-<name>`, `~/.local/share/linvclip-<name>`,
+`$XDG_RUNTIME_DIR/linvclip-<name>.sock`; on Windows `LinVClipBoard-<name>`
+directories and pipe). Nothing is shared with the installed copy: not the
+history, not the socket, not the GNOME keybinding entry.
+
+```bash
+export LINVCLIP_INSTANCE=dev
+cargo run -p clipd &                 # daemon for this instance only
+cargo run -p clipctl -- status
+cd crates/linvclip-ui && npx tauri dev
+```
+
+`cargo run -p clipd --example clipset -- text "hello"` (also `html`, `image`,
+`files`) plays the part of another application copying something, which is
+handy for exercising capture without touching your own clipboard workflow.
+
+To look at the interface without a Tauri window, run
+`npx vite --port 14731 --strictPort` in `crates/linvclip-ui` and open
+`http://localhost:14731/dev/preview.html`: it loads the real app against
+`dev/mock-tauri.js`, a stand-in for the backend with sample history.
+
+## Where the platform differences live
+
+| Concern | Linux | Windows |
+|:--------|:------|:--------|
+| Clipboard read/write | `arboard` (+ `wl-clipboard-rs` for HTML/files on wlroots) — `crates/clipd/src/clipboard.rs` | `arboard` — same file |
+| "Did the clipboard change?" | XFixes on X11 and GNOME, polling elsewhere — `crates/platform/src/unix/watcher.rs` | clipboard sequence number — `crates/platform/src/windows/watcher.rs` |
+| IPC | Unix socket | named pipe — both in `crates/shared/src/ipc.rs` |
+| Global shortcut | GNOME custom keybinding, X11 hotkey, or `linvclip-ui --toggle` bound by hand — `src-tauri/src/shortcut.rs` | low-level keyboard hook for Win-key combos, `RegisterHotKey` otherwise — `crates/platform/src/windows/hotkey.rs` |
+| Paste into the previous app | `wtype` / `xdotool` / `ydotool` when available | `SetForegroundWindow` + `SendInput` |
+
+The capture loop (`monitor.rs`) and the request handlers (`server.rs`) are
+shared by both platforms — a feature added there works on both. Run
+`cargo check --target x86_64-pc-windows-msvc -p platform` on Linux to
+type-check the Windows-only code without a Windows SDK.

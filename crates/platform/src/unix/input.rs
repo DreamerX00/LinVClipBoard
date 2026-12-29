@@ -2,6 +2,11 @@ use crate::error::PlatformError;
 use crate::traits::InputSimulator;
 use std::process::Command;
 
+/// Input simulation through whichever helper the session provides:
+/// `wtype` (wlroots Wayland), `xdotool` (X11 / XWayland windows) or `ydotool`
+/// (uinput, needs `ydotoold`). GNOME and KDE Wayland offer no unprivileged
+/// way to inject keys, so every method can fail there — callers fall back to
+/// "copied, press Ctrl+V".
 pub struct UnixInputSimulator;
 
 impl Default for UnixInputSimulator {
@@ -18,60 +23,56 @@ impl UnixInputSimulator {
     fn run_silent(program: &str, args: &[&str]) -> bool {
         Command::new(program)
             .args(args)
+            .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
             .map(|s| s.success())
             .unwrap_or(false)
     }
+
+    fn is_wayland() -> bool {
+        std::env::var_os("WAYLAND_DISPLAY").is_some()
+    }
 }
 
 impl InputSimulator for UnixInputSimulator {
-    fn paste_text(&self, text: &str) -> Result<(), PlatformError> {
-        let mut clip = arboard::Clipboard::new()
-            .map_err(|e| PlatformError::Input(format!("clipboard init: {}", e)))?;
-        clip.set_text(text)
-            .map_err(|e| PlatformError::Input(format!("set_text: {}", e)))?;
-        drop(clip);
-
-        if Self::run_silent("wtype", &["-M", "ctrl", "-P", "v", "-p", "v", "-m", "ctrl"]) {
-            return Ok(());
-        }
-        if Self::run_silent("xdotool", &["key", "--clearmodifiers", "ctrl+v"]) {
-            return Ok(());
-        }
-        if Self::run_silent("ydotool", &["key", "29", "47", "47", "29"]) {
-            return Ok(());
-        }
-        Err(PlatformError::Input(
-            "no paste tool found (tried wtype, xdotool, ydotool)".to_string(),
-        ))
-    }
-
     fn type_text(&self, text: &str) -> Result<(), PlatformError> {
-        if Self::run_silent("wtype", &["--", text]) {
+        if Self::is_wayland() && Self::run_silent("wtype", &["--", text]) {
             return Ok(());
         }
-        if Self::run_silent("xdotool", &["type", "--clearmodifiers", "--", text]) {
+        // On a Wayland session xdotool only reaches XWayland windows and
+        // "succeeds" even when a native window has focus, so it is only
+        // trusted on a real X11 session.
+        if !Self::is_wayland()
+            && Self::run_silent("xdotool", &["type", "--clearmodifiers", "--", text])
+        {
             return Ok(());
         }
         if Self::run_silent("ydotool", &["type", "--", text]) {
             return Ok(());
         }
         Err(PlatformError::Input(
-            "no type tool found (tried wtype, xdotool, ydotool)".to_string(),
+            "no usable typing tool (tried wtype, xdotool, ydotool)".to_string(),
         ))
     }
 
     fn simulate_paste_shortcut(&self) -> Result<(), PlatformError> {
-        if Self::run_silent("wtype", &["-M", "ctrl", "-P", "v", "-p", "v", "-m", "ctrl"]) {
+        if Self::is_wayland() && Self::run_silent("wtype", &["-M", "ctrl", "-k", "v", "-m", "ctrl"])
+        {
             return Ok(());
         }
-        if Self::run_silent("xdotool", &["key", "--clearmodifiers", "ctrl+v"]) {
+        if !Self::is_wayland()
+            && Self::run_silent("xdotool", &["key", "--clearmodifiers", "ctrl+v"])
+        {
+            return Ok(());
+        }
+        // Linux input event codes: 29 = KEY_LEFTCTRL, 47 = KEY_V.
+        if Self::run_silent("ydotool", &["key", "29:1", "47:1", "47:0", "29:0"]) {
             return Ok(());
         }
         Err(PlatformError::Input(
-            "no paste shortcut tool found".to_string(),
+            "no usable paste tool (tried wtype, xdotool, ydotool)".to_string(),
         ))
     }
 }

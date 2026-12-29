@@ -1,19 +1,39 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useTranslation } from "../i18n/index.jsx";
 import { useKeybindings, KEYBINDING_ACTIONS } from "../contexts/KeybindingContext.jsx";
+import Modal from "./Modal.jsx";
+import Icon from "./Icon.jsx";
+
+const CATEGORY_KEYS = {
+    Navigation: "keybind.cat_navigation",
+    Actions: "keybind.cat_actions",
+    Tabs: "keybind.cat_tabs",
+};
+
+function Keys({ combo }) {
+    if (!combo) return <span className="cs-key-none">—</span>;
+    // Sequences like "gg" / "dd" are two presses, not a chord.
+    const sequence = /^[a-z]{2}$/.test(combo);
+    const parts = sequence ? combo.split("") : combo.split(/\+(?=.)/);
+    return parts.map((part, i) => (
+        <span key={i} className="cs-key-part">
+            {i > 0 && !sequence && <span className="cs-key-sep">+</span>}
+            <kbd>{part}</kbd>
+        </span>
+    ));
+}
 
 /**
  * Cheat sheet overlay showing all active keybindings.
- * Triggered by ? (vim) or Ctrl+/ (standard).
+ * Triggered by ? (vim) or F1 (standard).
  */
 function CheatSheet({ onClose }) {
     const { t } = useTranslation();
     const { getBinding, vimMode } = useKeybindings();
-    const overlayRef = useRef(null);
 
     useEffect(() => {
         const handleKey = (e) => {
-            if (e.key === "Escape" || e.key === "?") {
+            if (e.key === "?") {
                 e.preventDefault();
                 onClose();
             }
@@ -22,83 +42,55 @@ function CheatSheet({ onClose }) {
         return () => document.removeEventListener("keydown", handleKey, true);
     }, [onClose]);
 
-    const renderKey = (combo) => {
-        if (!combo) return <span className="cs-key cs-key-none">—</span>;
-        return combo.split("+").map((part, i) => (
-            <span key={i}>
-                {i > 0 && <span className="cs-key-sep">+</span>}
-                <kbd className="cs-key">{part}</kbd>
-            </span>
-        ));
-    };
+    const row = (label, combo) => (
+        <div key={label} className="cs-row">
+            <span className="cs-action">{label}</span>
+            <span className="cs-binding"><Keys combo={combo} /></span>
+        </div>
+    );
 
     return (
-        <div className="cheatsheet-overlay" onClick={onClose} ref={overlayRef}>
-            <div className="cheatsheet" onClick={(e) => e.stopPropagation()}>
-                <div className="cheatsheet-header">
-                    <h2>⌨️ {t("vim.cheatsheet_title")}</h2>
-                    {vimMode && <span className="cs-vim-badge">VIM</span>}
-                    <button className="cheatsheet-close" onClick={onClose}>✕</button>
-                </div>
-                <div className="cheatsheet-body">
-                    {Object.entries(KEYBINDING_ACTIONS).map(([category, actions]) => (
-                        <div key={category} className="cs-category">
-                            <h3 className="cs-category-title">{category}</h3>
-                            <div className="cs-grid">
-                                {actions.map(({ action, label }) => (
-                                    <div key={action} className="cs-row">
-                                        <span className="cs-action">{t(label)}</span>
-                                        <span className="cs-binding">{renderKey(getBinding(action))}</span>
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-                    ))}
-
-                    {vimMode && (
-                        <div className="cs-category">
-                            <h3 className="cs-category-title">Vim Extras</h3>
-                            <div className="cs-grid">
-                                <div className="cs-row">
-                                    <span className="cs-action">{t("keybind.select_first")}</span>
-                                    <span className="cs-binding"><kbd className="cs-key">g</kbd><kbd className="cs-key">g</kbd></span>
-                                </div>
-                                <div className="cs-row">
-                                    <span className="cs-action">{t("keybind.delete_selected")}</span>
-                                    <span className="cs-binding"><kbd className="cs-key">d</kbd><kbd className="cs-key">d</kbd></span>
-                                </div>
-                                <div className="cs-row">
-                                    <span className="cs-action">Toggle Select</span>
-                                    <span className="cs-binding"><kbd className="cs-key">v</kbd></span>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Zoom */}
-                    <div className="cs-category">
-                        <h3 className="cs-category-title">Zoom</h3>
-                        <div className="cs-grid">
-                            <div className="cs-row">
-                                <span className="cs-action">Zoom In</span>
-                                <span className="cs-binding"><kbd className="cs-key">Ctrl</kbd><span className="cs-key-sep">+</span><kbd className="cs-key">+</kbd></span>
-                            </div>
-                            <div className="cs-row">
-                                <span className="cs-action">Zoom Out</span>
-                                <span className="cs-binding"><kbd className="cs-key">Ctrl</kbd><span className="cs-key-sep">+</span><kbd className="cs-key">-</kbd></span>
-                            </div>
-                            <div className="cs-row">
-                                <span className="cs-action">Reset</span>
-                                <span className="cs-binding"><kbd className="cs-key">Ctrl</kbd><span className="cs-key-sep">+</span><kbd className="cs-key">0</kbd></span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                <div className="cheatsheet-footer">
-                    <span className="cs-hint">Press <kbd>Esc</kbd> to close</span>
-                </div>
+        <Modal className="cheatsheet" label={t("vim.cheatsheet_title")} onClose={onClose} persistent={false}>
+            <div className="modal-header">
+                <Icon name="keyboard" />
+                <h2 className="modal-title">{t("vim.cheatsheet_title")}</h2>
+                {vimMode && <span className="badge badge-accent">VIM</span>}
+                <button type="button" className="icon-btn" onClick={onClose} aria-label={t("update.close")} data-autofocus>
+                    <Icon name="x" />
+                </button>
             </div>
-        </div>
+            <div className="cheatsheet-body scroll-area">
+                {Object.entries(KEYBINDING_ACTIONS).map(([category, actions]) => (
+                    <section key={category} className="cs-category">
+                        <h3 className="section-label">{t(CATEGORY_KEYS[category])}</h3>
+                        {actions.map(({ action, label }) => row(t(label), getBinding(action)))}
+                    </section>
+                ))}
+
+                <section className="cs-category">
+                    <h3 className="section-label">{t("keybind.cat_tabs")}</h3>
+                    {row(t("keybind.next_tab"), "Ctrl+Tab")}
+                    {row(t("keybind.prev_tab"), "Ctrl+Shift+Tab")}
+                    {row(t("keybind.jump_tab"), "Ctrl+1…6")}
+                </section>
+
+                {vimMode && (
+                    <section className="cs-category">
+                        <h3 className="section-label">Vim</h3>
+                        {row(t("keybind.select_first"), "gg")}
+                        {row(t("keybind.delete_selected"), "dd")}
+                        {row(t("keybind.toggle_select"), "v")}
+                    </section>
+                )}
+
+                <section className="cs-category">
+                    <h3 className="section-label">{t("keybind.cat_zoom")}</h3>
+                    {row(t("keybind.zoom_in"), "Ctrl++")}
+                    {row(t("keybind.zoom_out"), "Ctrl+-")}
+                    {row(t("keybind.zoom_reset"), "Ctrl+0")}
+                </section>
+            </div>
+        </Modal>
     );
 }
 

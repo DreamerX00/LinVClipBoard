@@ -1,5 +1,6 @@
 import { useState, useMemo } from "react";
 import { useTranslation } from "../i18n/index.jsx";
+import Modal from "./Modal.jsx";
 
 function SnippetVarDialog({ snippet, onSubmit, onCancel }) {
     const { t } = useTranslation();
@@ -26,9 +27,7 @@ function SnippetVarDialog({ snippet, onSubmit, onCancel }) {
 
     const [values, setValues] = useState(() => {
         const init = {};
-        for (const name of varNames) {
-            init[name] = defaults[name] || "";
-        }
+        for (const name of varNames) init[name] = defaults[name] || "";
         return init;
     });
 
@@ -41,47 +40,40 @@ function SnippetVarDialog({ snippet, onSubmit, onCancel }) {
         return result;
     }, [snippet.content, values]);
 
-    const handleChange = (name, value) => {
-        setValues((prev) => ({ ...prev, [name]: value }));
-    };
-
     return (
-        <div className="var-dialog-overlay" onClick={onCancel}>
-            <div className="var-dialog" onClick={(e) => e.stopPropagation()}>
-                <h3>{t("snippets.fill_variables")}</h3>
-
-                <div className="var-fields">
-                    {varNames.map((name) => (
-                        <div key={name} className="var-field">
-                            <label>{name}</label>
-                            <input
-                                type="text"
-                                value={values[name] || ""}
-                                onChange={(e) => handleChange(name, e.target.value)}
-                                autoFocus={name === varNames[0]}
-                                onKeyDown={(e) => {
-                                    if (e.key === "Enter") onSubmit(values);
-                                }}
-                            />
-                        </div>
-                    ))}
-                </div>
-
-                <div className="var-preview-section">
-                    <label>{t("snippets.preview")}</label>
-                    <pre className="var-preview">{preview}</pre>
-                </div>
-
-                <div className="var-dialog-actions">
-                    <button className="snippet-btn snippet-btn-cancel" onClick={onCancel}>
-                        {t("snippets.cancel")}
-                    </button>
-                    <button className="snippet-btn snippet-btn-save" onClick={() => onSubmit(values)}>
-                        {t("snippets.copy")}
-                    </button>
-                </div>
+        <Modal className="var-dialog" label={t("snippets.fill_variables")} onClose={onCancel}>
+            <div className="modal-header">
+                <h2 className="modal-title">{t("snippets.fill_variables")}</h2>
             </div>
-        </div>
+            <form
+                className="var-dialog-body scroll-area"
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    onSubmit(values);
+                }}
+            >
+                {varNames.map((name, i) => (
+                    <label key={name} className="field">
+                        <span className="field-label">{name}</span>
+                        <input
+                            type="text"
+                            className="input"
+                            value={values[name] || ""}
+                            onChange={(e) => setValues((prev) => ({ ...prev, [name]: e.target.value }))}
+                            data-autofocus={i === 0 ? "" : undefined}
+                        />
+                    </label>
+                ))}
+                <div className="field">
+                    <span className="field-label">{t("snippets.preview")}</span>
+                    <pre className="var-preview scroll-area">{preview}</pre>
+                </div>
+                <div className="modal-actions">
+                    <button type="button" className="btn" onClick={onCancel}>{t("snippets.cancel")}</button>
+                    <button type="submit" className="btn btn-primary">{t("snippets.copy")}</button>
+                </div>
+            </form>
+        </Modal>
     );
 }
 

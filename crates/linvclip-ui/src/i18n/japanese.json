@@ -9,13 +9,18 @@
     "symbols": "記号",
     "gifs": "GIF",
     "snippets": "スニペット",
-    "colors": "色"
+    "colors": "色",
+    "label": "セクション"
   },
   "search": {
     "placeholder_clipboard": "クリップボード履歴を検索...",
     "placeholder_emojis": "絵文字を検索...",
     "placeholder_symbols": "記号を検索...",
-    "placeholder_gifs": "Search KLIPY"
+    "placeholder_gifs": "Search KLIPY",
+    "clear": "検索をクリア",
+    "regex": "正規表現で検索",
+    "no_results": "一致する項目がありません",
+    "failed": "検索に失敗しました"
   },
   "filters": {
     "all": "すべて",
@@ -24,7 +29,10 @@
     "html": "HTML",
     "links": "リンク",
     "files": "ファイル",
-    "pinned": "固定済み"
+    "pinned": "固定済み",
+    "label": "種類で絞り込み",
+    "none_match": "「{filter}」に項目はありません",
+    "show_all": "すべて表示"
   },
   "clipboard": {
     "empty_title": "クリップボード項目がありません",
@@ -36,7 +44,10 @@
     "inserted": "挿入しました！",
     "copy_failed": "失敗しました",
     "cleared": "削除しました！",
-    "image_preview": "クリップボード画像"
+    "image_preview": "クリップボード画像",
+    "copied_press_paste": "コピーしました — Ctrl+V で貼り付け",
+    "load_failed": "履歴を読み込めませんでした",
+    "load_more": "さらに読み込む"
   },
   "emoji": {
     "smileys_emotion": "スマイル＆感情",
@@ -70,14 +81,6 @@
     "position_mouse": "マウス位置",
     "size_zoom": "サイズ（ズーム）",
     "keyboard_shortcuts": "キーボードショートカット",
-    "shortcut_instructions": "キー（例：Super+V）でアプリを開くには、Linux システムでショートカットを作成してください：",
-    "shortcut_step1": "設定 > キーボード > ショートカット へ移動",
-    "shortcut_step2": "カスタムショートカットを追加",
-    "shortcut_step3": "名前：Clipboard",
-    "close_to_save": "閉じて保存・適用します。",
-    "apply": "設定を適用",
-    "applied": "設定が適用されました！",
-    "advanced": "詳細設定",
     "daemon": "デーモン",
     "poll_interval": "ポーリング間隔（ms）",
     "log_level": "ログレベル",
@@ -127,7 +130,21 @@
     "tab_features": "機能",
     "tab_advanced": "詳細",
     "tray_items": "トレイメニュー項目",
-    "tray_items_desc": "システムトレイに表示する最近の項目数"
+    "tray_items_desc": "システムトレイに表示する最近の項目数",
+    "behavior": "動作",
+    "auto_paste": "自動的に貼り付ける",
+    "auto_paste_desc": "項目を選ぶと、使用中だったアプリに貼り付けます。オフの場合はコピーのみ行います。",
+    "hide_on_blur": "フォーカスを失ったら隠す",
+    "hide_on_blur_desc": "ウィンドウの外をクリックすると閉じます。",
+    "launch_at_startup": "起動時に実行",
+    "launch_at_startup_desc": "サインイン時に LinVClipBoard をトレイで起動し、ショートカットをいつでも使えるようにします。",
+    "autosave_hint": "変更は自動的に保存されます",
+    "load_failed": "設定を読み込めませんでした。変更は今だけ反映され、保存されません。",
+    "win_preset_compact": "コンパクト",
+    "win_preset_default": "標準",
+    "win_preset_medium": "中",
+    "win_preset_large": "大",
+    "win_preset_wide": "ワイド"
   },
   "selection": {
     "count": "{n}件選択中",
@@ -146,7 +163,8 @@
     "clear_all": "固定されていないクリップボード項目をすべて削除しますか？元に戻せません。",
     "bulk_delete": "選択したアイテムを削除しますか？元に戻せません。",
     "confirm": "削除",
-    "cancel": "キャンセル"
+    "cancel": "キャンセル",
+    "title": "確認"
   },
   "status": {
     "items": "項目",
@@ -164,7 +182,8 @@
     "api_key_missing": "GIF検索は利用できません：APIキーがまだ設定されていません。後でもう一度お試しください。",
     "api_key_invalid": "GIFサービスがこのアプリのAPIキーを拒否しました。キーが更新された直後かもしれません。1分後にもう一度お試しください。",
     "network_error": "GIFサービスに接続できませんでした。接続を確認して再試行してください。",
-    "categories_failed": "GIFカテゴリを読み込めませんでした。"
+    "categories_failed": "GIFカテゴリを読み込めませんでした。",
+    "back": "カテゴリに戻る"
   },
   "context": {
     "copy": "コピー",
@@ -183,7 +202,13 @@
     "add_tag": "タグを追加",
     "remove_tags": "タグを削除",
     "save_as_snippet": "スニペットとして保存",
-    "ocr": "Extract Text (OCR)"
+    "ocr": "Extract Text (OCR)",
+    "base64_encode": "Base64 エンコード",
+    "base64_decode": "Base64 デコード",
+    "url_encode": "URL エンコード",
+    "url_decode": "URL デコード",
+    "convert": "変換",
+    "tag_placeholder": "タグ名…"
   },
   "snippets": {
     "search": "スニペットを検索...",
@@ -207,13 +232,22 @@
     "deleted": "スニペットを削除しました！",
     "use_count": "使用回数",
     "no_snippets": "スニペットがありません。最初のスニペットを作成しましょう！",
-    "confirm_delete": "スニペット '{name}' を削除しますか？"
+    "confirm_delete": "スニペット '{name}' を削除しますか？",
+    "load_failed": "スニペットを読み込めませんでした",
+    "save_failed": "スニペットを保存できませんでした",
+    "no_results": "一致するスニペットがありません",
+    "name_placeholder": "メールの挨拶"
   },
   "toast": {
     "copied_as": "コピー済み",
     "word_count": "文字数",
     "invalid_json": "無効なJSON",
-    "invalid_base64": "無効なBase64"
+    "invalid_base64": "無効なBase64",
+    "encode_failed": "エンコードに失敗しました",
+    "decode_failed": "デコードに失敗しました",
+    "open_failed": "リンクを開けませんでした",
+    "tag_added": "タグ「{tag}」を追加しました",
+    "tag_removed": "タグ「{tag}」を削除しました"
   },
   "update": {
     "title": "アップデートがあります",
@@ -254,7 +288,8 @@
     "not_available": "Tesseract OCR is not installed",
     "no_text_found": "No text found in image",
     "save_as_item": "Save as Clipboard Item",
-    "button_label": "OCR"
+    "button_label": "OCR",
+    "extracted_copied": "テキストを抽出してコピーしました"
   },
   "smart": {
     "email": "Email",
@@ -268,7 +303,8 @@
   },
   "security": {
     "sensitive_detected": "Sensitive content detected",
-    "click_to_reveal": "Click to reveal"
+    "click_to_reveal": "Click to reveal",
+    "sensitive_short": "機密"
   },
   "vim": {
     "normal_mode": "NORMAL",
@@ -298,6 +334,65 @@
     "tab_symbols": "Tab: Symbols",
     "tab_gifs": "Tab: GIFs",
     "tab_snippets": "Tab: Snippets",
-    "tab_colors": "Tab: Colors"
+    "tab_colors": "Tab: Colors",
+    "cat_navigation": "ナビゲーション",
+    "cat_actions": "操作",
+    "cat_tabs": "タブ",
+    "cat_zoom": "ズーム",
+    "next_tab": "次のタブ",
+    "prev_tab": "前のタブ",
+    "jump_tab": "タブへ移動",
+    "toggle_select": "選択の切り替え",
+    "zoom_in": "拡大",
+    "zoom_out": "縮小",
+    "zoom_reset": "ズームをリセット"
+  },
+  "header": {
+    "clear_all": "履歴を消去",
+    "close": "閉じる"
+  },
+  "common": {
+    "loading": "読み込み中…"
+  },
+  "colors": {
+    "format": "色の形式",
+    "presets": "プリセットの色"
+  },
+  "daemon": {
+    "offline_title": "クリップボードサービスが実行されていません",
+    "offline_desc": "バックグラウンドサービス (clipd) に接続できるまで履歴を表示できません。",
+    "offline_short": "サービス停止中",
+    "start": "サービスを開始",
+    "starting": "開始中…",
+    "start_failed": "サービスを開始できませんでした。",
+    "retry": "再試行",
+    "auto_retry": "自動的に再接続しています…"
+  },
+  "shortcut": {
+    "title": "グローバルショートカット",
+    "desc": "どのアプリからでも LinVClipBoard を開きます。",
+    "active": "有効",
+    "inactive": "未登録",
+    "method": "登録方法",
+    "record": "ショートカットを記録",
+    "recording": "新しいショートカットを押してください…（Esc でキャンセル）",
+    "cancel_recording": "キャンセル",
+    "need_modifier": "Ctrl、Alt、Shift、Super のいずれかとキーを同時に押してください。",
+    "unsupported_key": "そのキーは使用できません。英字、数字、F キー、スペースをお試しください。",
+    "use_preset": "{keys} を使用",
+    "use_default": "既定に戻す"
+  },
+  "time": {
+    "now": "今",
+    "today": "今日",
+    "yesterday": "昨日"
+  },
+  "types": {
+    "plain_text": "テキスト",
+    "html": "HTML",
+    "image": "画像",
+    "rich_text": "リッチテキスト",
+    "files": "ファイル",
+    "uri": "リンク"
   }
 }

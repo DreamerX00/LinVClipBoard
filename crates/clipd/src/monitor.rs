@@ -1,604 +1,378 @@
-use arboard::Clipboard;
-use sha2::{Digest, Sha256};
+//! The clipboard capture loop.
+
+use crate::clipboard::{self, Read};
+use crate::{active_app, config_snapshot, SharedClipboard, SharedConfig};
+use platform::ClipboardWatcher;
 use shared::config::AppConfig;
 use shared::db::Database;
-use shared::models::{ClipboardItem, ContentType};
-use std::process::Command;
+use shared::models::ClipboardItem;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
-use wl_clipboard_rs::paste::{
-    get_contents as wl_get_contents, ClipboardType, MimeType as WlMimeType, Seat,
-};
 
-/// Detect the currently focused application name.
+/// How often storage limits and orphaned image files are cleaned up.
+const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(60);
+/// After this many failed reads in a row the clipboard connection is rebuilt.
+const RECONNECT_THRESHOLD: u32 = 3;
+/// How long the clipboard may stay unusable while the display server is
+/// demonstrably reachable before the daemon gives up and exits.
 ///
-/// Tries X11 (`xdotool`) first, then common Wayland compositors
-/// (`swaymsg`, `hyprctl`), and finally falls back to reading
-/// `/proc/<pid>/comm` via `xdotool getactivewindow getwindowpid`.
-fn get_active_app_name() -> Option<String> {
-    // 1. X11 — xdotool window-class
-    if let Ok(out) = Command::new("xdotool")
-        .args(["getactivewindow", "getwindowclassname"])
-        .output()
-    {
-        if out.status.success() {
-            let name = String::from_utf8_lossy(&out.stdout).trim().to_lowercase();
-            if !name.is_empty() {
-                return Some(name);
-            }
-        }
-    }
+/// The X11 backend keeps one connection per process and cannot replace it
+/// once the X server it was connected to is gone: every later handle reuses
+/// the dead connection. After an X server restart the only way back is a
+/// fresh process, so the daemon exits with a failure status and the service
+/// manager (`Restart=always`) or the overlay's watchdog starts a new one.
+///
+/// Only X11 has such a connection; on Windows the connection epoch never
+/// changes and this never triggers.
+const POISONED_AFTER: Duration = Duration::from_secs(8);
+/// Exit status for that case (`EX_TEMPFAIL`).
+const EXIT_CLIPBOARD_LOST: i32 = 75;
 
-    // 2. Sway / wlroots
-    if let Ok(out) = Command::new("swaymsg").args(["-t", "get_tree"]).output() {
-        if out.status.success() {
-            // Parse the focused node's app_id from the JSON tree
-            if let Ok(tree) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
-                if let Some(name) = find_focused_app(&tree) {
-                    return Some(name.to_lowercase());
-                }
-            }
-        }
-    }
+/// Longest pause between reconnect attempts. Kept short: an attempt is
+/// cheap, and whatever is copied during the pause is missed.
+const MAX_RECONNECT_BACKOFF: Duration = Duration::from_secs(4);
+/// Attempts to read the clipboard after a change notification. The first
+/// read right after a copy can hit the source app still holding the
+/// clipboard open (Windows) or not having rendered the data yet.
+const CHANGE_READ_ATTEMPTS: u32 = 6;
 
-    // 3. Hyprland
-    if let Ok(out) = Command::new("hyprctl").arg("activewindow").output() {
-        if out.status.success() {
-            let text = String::from_utf8_lossy(&out.stdout);
-            for line in text.lines() {
-                let trimmed = line.trim();
-                if let Some(class) = trimmed.strip_prefix("class:") {
-                    let name = class.trim().to_lowercase();
-                    if !name.is_empty() {
-                        return Some(name);
-                    }
-                }
-            }
-        }
-    }
-
-    None
-}
-
-/// Recursively find the `app_id` (Wayland) or `window_properties.class`
-/// (XWayland) of the focused node in a Sway tree JSON blob.
-fn find_focused_app(node: &serde_json::Value) -> Option<String> {
-    if node.get("focused").and_then(|v| v.as_bool()) == Some(true) {
-        // Try Wayland-native app_id first
-        if let Some(app_id) = node.get("app_id").and_then(|v| v.as_str()) {
-            if !app_id.is_empty() {
-                return Some(app_id.to_string());
-            }
-        }
-        // XWayland windows have window_properties → class
-        if let Some(class) = node
-            .get("window_properties")
-            .and_then(|wp| wp.get("class"))
-            .and_then(|v| v.as_str())
-        {
-            if !class.is_empty() {
-                return Some(class.to_string());
-            }
-        }
-    }
-
-    // Recurse into child nodes
-    if let Some(nodes) = node.get("nodes").and_then(|v| v.as_array()) {
-        for child in nodes {
-            if let Some(name) = find_focused_app(child) {
-                return Some(name);
-            }
-        }
-    }
-    if let Some(nodes) = node.get("floating_nodes").and_then(|v| v.as_array()) {
-        for child in nodes {
-            if let Some(name) = find_focused_app(child) {
-                return Some(name);
-            }
-        }
-    }
-
-    None
-}
-
-/// Check if the given app name matches any entry in the blacklist
-/// (case-insensitive substring match).
-fn is_blacklisted(app_name: &str, blacklist: &[String]) -> bool {
-    let lower = app_name.to_lowercase();
-    blacklist.iter().any(|b| lower.contains(&b.to_lowercase()))
-}
-
-/// Run the clipboard monitor loop.
-pub async fn run(
+struct Monitor {
     db: Arc<Database>,
-    config: Arc<AppConfig>,
+    clipboard: SharedClipboard,
+    /// Checksum of the last text / file list seen (stored or not).
+    last_text: String,
+    /// Checksum of the last image seen.
+    last_image: String,
+    consecutive_failures: u32,
+}
+
+/// What one look at the clipboard produced.
+#[derive(Debug, PartialEq)]
+enum Outcome {
+    /// Read fine (whether or not anything new was stored).
+    Ok,
+    /// The clipboard could not be read at all.
+    Failed,
+}
+
+/// Run until `cancel` fires. Blocking; call from a dedicated thread.
+pub fn run(
+    db: Arc<Database>,
+    config: SharedConfig,
+    clipboard: SharedClipboard,
     cancel: CancellationToken,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let base_poll = Duration::from_millis(config.daemon.poll_interval_ms);
-    let mut last_text_checksum = String::new();
-    let mut last_image_checksum = String::new();
-
-    // Track limit enforcement — run every 100 polls
-    let mut poll_count: u64 = 0;
-
-    // Adaptive polling: speed up when activity detected, slow down when idle
-    let mut idle_streak: u64 = 0;
-
-    // Consecutive failure counter for clipboard reconnect
-    let mut consecutive_failures: u32 = 0;
-    let mut backoff_secs: u64 = 1;
-    const MAX_BACKOFF_SECS: u64 = 60;
-    const RECONNECT_THRESHOLD: u32 = 3;
-
-    // Create clipboard instance ONCE — avoids Wayland fallback warning spam.
-    //
-    // On a fresh boot, clipd may start before the desktop session has exported
-    // DISPLAY / WAYLAND_DISPLAY, in which case `Clipboard::new()` fails. We must
-    // NOT propagate that error — doing so would kill the monitor task while the
-    // rest of the daemon stays alive, leaving clipd in a half-dead state where
-    // the UI works but nothing is ever captured (and systemd's Restart=always
-    // never fires). Instead, retry with exponential backoff until it succeeds.
-    let mut clipboard = loop {
-        if cancel.is_cancelled() {
-            tracing::info!("Monitor cancelled before clipboard attached");
-            return Ok(());
-        }
-        match Clipboard::new() {
-            Ok(c) => break c,
-            Err(e) => {
-                tracing::warn!(
-                    "Clipboard not ready yet ({}); retrying in {}s",
-                    e,
-                    backoff_secs
-                );
-                tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
-                    _ = cancel.cancelled() => {
-                        tracing::info!("Monitor cancelled while waiting for clipboard");
-                        return Ok(());
-                    }
-                }
-                backoff_secs = (backoff_secs * 2).min(MAX_BACKOFF_SECS);
-            }
-        }
+) {
+    let watcher = ClipboardWatcher::new();
+    let mut monitor = Monitor {
+        db,
+        clipboard,
+        last_text: String::new(),
+        last_image: String::new(),
+        consecutive_failures: 0,
     };
-    backoff_secs = 1;
-    tracing::info!(
-        "📋 Clipboard monitor started (polling every {}ms)",
-        config.daemon.poll_interval_ms
-    );
 
-    loop {
-        // Check for cancellation before each poll
-        if cancel.is_cancelled() {
-            tracing::info!("Monitor received cancellation, stopping");
-            break;
-        }
+    let mut seen_generation: Option<u64> = None;
+    let mut change_attempts = 0u32;
+    let mut tick: u64 = 0;
+    let mut image_unchanged_streak: u32 = 0;
+    let mut backoff = Duration::from_secs(1);
+    let mut last_maintenance = Instant::now();
+    let mut failing_since: Option<Instant> = None;
+    // Display-server connection epoch at the last successful read.
+    let mut healthy_epoch = watcher.connection_epoch();
 
-        let mut had_activity = false;
+    tracing::info!("Clipboard monitor started");
 
-        if !config.security.incognito {
-            // Check blacklist: skip capturing if focused app is blacklisted
-            let active_app = get_active_app_name();
-            if let Some(ref app) = active_app {
-                if is_blacklisted(app, &config.security.blacklisted_apps) {
-                    tracing::debug!("Skipping capture — app '{}' is blacklisted", app);
-                    // Still sleep and continue the loop
-                    let poll_interval = base_poll;
-                    tokio::select! {
-                        _ = tokio::time::sleep(poll_interval) => {}
-                        _ = cancel.cancelled() => {
-                            tracing::info!("Monitor cancelled during sleep");
+    while !cancel.is_cancelled() {
+        let cfg = config_snapshot(&config);
+        let interval = Duration::from_millis(cfg.daemon.poll_interval_ms.clamp(50, 5_000));
+        let ticks_per = |d: Duration| (d.as_millis() / interval.as_millis().max(1)).max(1) as u64;
+        tick += 1;
+
+        let generation = watcher.generation();
+        let changed = generation.is_some() && generation != seen_generation;
+
+        // Decide what to look at on this tick.
+        //  * A change notification: read everything, now.
+        //  * No notifications available: poll text every tick; poll the image
+        //    every tick too, but back off to every 2 s while the same image
+        //    just sits there (re-reading a 4K screenshot costs real CPU).
+        //  * Notifications available but nothing signalled: on X11 do a slow
+        //    safety poll in case an app replaced the content without taking
+        //    ownership again. Windows' sequence number never misses a change.
+        let (want_text, want_image) = if changed {
+            (true, true)
+        } else if generation.is_none() {
+            let image_due = image_unchanged_streak < 4
+                || tick.is_multiple_of(ticks_per(Duration::from_secs(2)));
+            (true, image_due)
+        } else if cfg!(windows) {
+            (false, false)
+        } else {
+            (
+                tick.is_multiple_of(ticks_per(Duration::from_secs(2))),
+                tick.is_multiple_of(ticks_per(Duration::from_secs(10))),
+            )
+        };
+
+        if cfg.security.incognito {
+            // Nothing is recorded, and what was copied meanwhile must not be
+            // picked up later when incognito is switched off.
+            seen_generation = generation;
+        } else if want_text || want_image {
+            let image_before = monitor.last_image.clone();
+            let outcome = monitor.capture(&cfg, want_text, want_image);
+
+            if want_image {
+                if monitor.last_image == image_before {
+                    image_unchanged_streak = image_unchanged_streak.saturating_add(1);
+                } else {
+                    image_unchanged_streak = 0;
+                }
+            }
+
+            match outcome {
+                Outcome::Ok => {
+                    if monitor.consecutive_failures >= RECONNECT_THRESHOLD {
+                        tracing::info!("Clipboard available again");
+                    }
+                    monitor.consecutive_failures = 0;
+                    failing_since = None;
+                    healthy_epoch = watcher.connection_epoch();
+                    backoff = Duration::from_secs(1);
+                    seen_generation = generation;
+                    change_attempts = 0;
+                }
+                Outcome::Failed => {
+                    monitor.consecutive_failures += 1;
+                    let since = *failing_since.get_or_insert_with(Instant::now);
+                    // The watcher reconnected since our last good read: the
+                    // display server restarted underneath us.
+                    if watcher.connection_epoch() != healthy_epoch
+                        && since.elapsed() >= POISONED_AFTER
+                    {
+                        tracing::error!(
+                            "The display server was restarted and the clipboard connection cannot be re-established in this process; exiting so a fresh daemon is started"
+                        );
+                        std::process::exit(EXIT_CLIPBOARD_LOST);
+                    }
+                    if changed {
+                        change_attempts += 1;
+                        if change_attempts >= CHANGE_READ_ATTEMPTS {
+                            tracing::warn!("Giving up on unreadable clipboard content");
+                            seen_generation = generation;
+                            change_attempts = 0;
+                        }
+                    }
+                    if monitor.consecutive_failures >= RECONNECT_THRESHOLD {
+                        // Logged once per outage, not on every retry: the
+                        // display server can be away for a long time (the
+                        // user logged out, the compositor restarted).
+                        if monitor.consecutive_failures == RECONNECT_THRESHOLD {
+                            tracing::warn!("Clipboard unavailable; reconnecting until it is back");
+                        }
+                        monitor
+                            .clipboard
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .reset();
+                        if sleep_cancellable(backoff, &cancel) {
                             break;
                         }
-                    }
-                    continue;
-                }
-            }
-
-            let mut text_failed = false;
-            let mut image_failed = false;
-
-            // Try to capture text
-            match capture_text(&mut clipboard, &last_text_checksum) {
-                Ok(Some((mut item, checksum))) => {
-                    item.app_source = active_app.clone();
-                    match db.insert(&item) {
-                        Ok(true) => {
-                            last_text_checksum = checksum;
-                            tracing::debug!(
-                                "Captured text: {} chars (from {:?})",
-                                item.size_bytes,
-                                &item.app_source
-                            );
-                            had_activity = true;
-                        }
-                        Ok(false) => {
-                            last_text_checksum = checksum;
-                            tracing::debug!("Duplicate text skipped");
-                        }
-                        Err(e) => tracing::error!("DB insert error: {}", e),
+                        backoff = (backoff * 2).min(MAX_RECONNECT_BACKOFF);
                     }
                 }
-                Ok(None) => {} // No change
-                Err(_) => {
-                    text_failed = true;
-                }
-            }
-
-            // Try to capture image
-            match capture_image(&mut clipboard, &last_image_checksum, &config) {
-                Ok(Some((mut item, checksum))) => {
-                    item.app_source = active_app.clone();
-                    match db.insert(&item) {
-                        Ok(true) => {
-                            last_image_checksum = checksum;
-                            tracing::debug!(
-                                "Captured image: {} bytes (from {:?})",
-                                item.size_bytes,
-                                &item.app_source
-                            );
-                            had_activity = true;
-                        }
-                        Ok(false) => {
-                            last_image_checksum = checksum;
-                        }
-                        Err(e) => tracing::error!("DB insert error: {}", e),
-                    }
-                }
-                Ok(None) => {}
-                Err(_) => {
-                    image_failed = true;
-                }
-            }
-
-            // Only count as failure if BOTH text and image capture failed
-            // (one always "fails" when clipboard holds the other type).
-            let had_failure = text_failed && image_failed;
-
-            // Reconnect clipboard on consecutive failures
-            if had_failure {
-                consecutive_failures += 1;
-                if consecutive_failures >= RECONNECT_THRESHOLD {
-                    tracing::warn!(
-                        "Clipboard failed {} times, reconnecting (backoff {}s)...",
-                        consecutive_failures,
-                        backoff_secs
-                    );
-                    tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
-                    match Clipboard::new() {
-                        Ok(new_clip) => {
-                            clipboard = new_clip;
-                            consecutive_failures = 0;
-                            backoff_secs = 1;
-                            tracing::info!("Clipboard reconnected successfully");
-                        }
-                        Err(e) => {
-                            tracing::error!("Clipboard reconnect failed: {}", e);
-                            backoff_secs = (backoff_secs * 2).min(MAX_BACKOFF_SECS);
-                        }
-                    }
-                }
-            } else {
-                consecutive_failures = 0;
-                backoff_secs = 1;
             }
         }
 
-        // Enforce storage limits periodically
-        poll_count += 1;
-        if poll_count.is_multiple_of(100) {
-            if let Err(e) = db.enforce_limits(&config.storage) {
+        if last_maintenance.elapsed() >= MAINTENANCE_INTERVAL {
+            last_maintenance = Instant::now();
+            if let Err(e) = monitor.db.enforce_limits(&cfg.storage) {
                 tracing::error!("Limit enforcement error: {}", e);
             }
-            // Clean up orphan blobs
-            let blob_dir = AppConfig::blob_dir();
-            if let Err(e) = db.cleanup_orphan_blobs(&blob_dir) {
+            if let Err(e) = monitor.db.cleanup_orphan_blobs(&AppConfig::blob_dir()) {
                 tracing::error!("Orphan blob cleanup error: {}", e);
             }
         }
 
-        // Adaptive polling: use base interval when active, gradually slow down when idle
-        if had_activity {
-            idle_streak = 0;
+        // After a change notification, retry quickly; otherwise the normal beat.
+        let pause = if change_attempts > 0 {
+            Duration::from_millis(80)
         } else {
-            idle_streak += 1;
-        }
-        let poll_interval = if idle_streak > 40 {
-            // After ~10 seconds of inactivity, slow to 2x base interval
-            base_poll * 2
-        } else {
-            base_poll
+            interval
         };
-
-        tokio::select! {
-            _ = tokio::time::sleep(poll_interval) => {}
-            _ = cancel.cancelled() => {
-                tracing::info!("Monitor cancelled during sleep");
-                break;
-            }
+        if sleep_cancellable(pause, &cancel) {
+            break;
         }
     }
 
-    Ok(())
+    tracing::info!("Clipboard monitor stopped");
 }
 
-/// Try to get HTML content from clipboard via Wayland's wl-clipboard-rs.
-/// Returns Some(html_string) if text/html MIME is available.
-fn try_get_html_wayland() -> Option<String> {
-    match wl_get_contents(
-        ClipboardType::Regular,
-        Seat::Unspecified,
-        WlMimeType::Specific("text/html"),
-    ) {
-        Ok((mut reader, _)) => {
-            let mut buf = String::new();
-            if std::io::Read::read_to_string(&mut reader, &mut buf).is_ok()
-                && !buf.trim().is_empty()
-            {
-                Some(buf)
-            } else {
-                None
-            }
+/// Sleep for `duration`, waking early on cancellation. Returns true when
+/// cancelled.
+fn sleep_cancellable(duration: Duration, cancel: &CancellationToken) -> bool {
+    let deadline = Instant::now() + duration;
+    loop {
+        if cancel.is_cancelled() {
+            return true;
         }
-        Err(_) => None,
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(100)));
     }
 }
 
-/// Try to get file list from clipboard (gnome-copied-files / text/uri-list).
-fn try_get_files_wayland() -> Option<Vec<String>> {
-    // Try gnome-copied-files first (Nautilus uses this)
-    let raw = match wl_get_contents(
-        ClipboardType::Regular,
-        Seat::Unspecified,
-        WlMimeType::Specific("x-special/gnome-copied-files"),
-    ) {
-        Ok((mut reader, _)) => {
-            let mut buf = String::new();
-            if std::io::Read::read_to_string(&mut reader, &mut buf).is_ok() {
-                Some(buf)
-            } else {
-                None
-            }
+impl Monitor {
+    fn capture(&mut self, cfg: &AppConfig, want_text: bool, want_image: bool) -> Outcome {
+        // Apps such as password managers flag content that must not be kept.
+        #[cfg(windows)]
+        if platform::windows::watcher::clipboard_is_private() {
+            tracing::debug!("Clipboard content is marked private; skipped");
+            return Outcome::Ok;
         }
-        Err(_) => None,
-    };
 
-    // Fallback to text/uri-list
-    let raw = raw.or_else(|| {
-        match wl_get_contents(
-            ClipboardType::Regular,
-            Seat::Unspecified,
-            WlMimeType::Specific("text/uri-list"),
-        ) {
-            Ok((mut reader, _)) => {
-                let mut buf = String::new();
-                if std::io::Read::read_to_string(&mut reader, &mut buf).is_ok() {
-                    Some(buf)
+        let mut any_ok = false;
+        let mut has_text_or_files = false;
+        let mut new_item = None;
+        let mut new_image = None;
+
+        // Read under the lock, store after releasing it: a paste request
+        // must not wait behind PNG encoding or the database.
+        {
+            let shared = Arc::clone(&self.clipboard);
+            let mut clip = shared.lock().unwrap_or_else(|e| e.into_inner());
+
+            if want_text {
+                if let Some(files) = clip.files() {
+                    any_ok = true;
+                    has_text_or_files = true;
+                    let item = clipboard::files_item(&files);
+                    if item.checksum != self.last_text {
+                        self.last_text = item.checksum.clone();
+                        new_item = Some(item);
+                    }
                 } else {
-                    None
+                    match clip.text() {
+                        Read::Value(text) => {
+                            any_ok = true;
+                            has_text_or_files = true;
+                            let normalized = clipboard::normalize_text(&text);
+                            let sum = clipboard::checksum(normalized.as_bytes());
+                            if !normalized.is_empty() && sum != self.last_text {
+                                self.last_text = sum;
+                                if normalized.len() as u64 > cfg.storage.max_item_size_bytes {
+                                    tracing::warn!(
+                                        "Text too large: {} bytes; skipped",
+                                        normalized.len()
+                                    );
+                                } else {
+                                    let html = clip.html();
+                                    new_item = Some(clipboard::text_item(normalized, html));
+                                }
+                            }
+                        }
+                        Read::Empty => any_ok = true,
+                        Read::Failed(e) => tracing::debug!("Clipboard text read failed: {}", e),
+                    }
                 }
             }
-            Err(_) => None,
-        }
-    });
 
-    let raw = raw?;
-    let paths: Vec<String> = raw
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        // Skip the "copy\n" / "cut\n" header from gnome-copied-files
-        .filter(|l| *l != "copy" && *l != "cut")
-        .map(|l| {
-            // Convert file:// URIs to paths
-            if let Some(path) = l.strip_prefix("file://") {
-                // Decode percent-encoded characters
-                urlish_decode(path)
-            } else {
-                l.to_string()
-            }
-        })
-        .collect();
-
-    if paths.is_empty() {
-        None
-    } else {
-        Some(paths)
-    }
-}
-
-/// Simple percent-decode for file paths (decodes %XX sequences).
-fn urlish_decode(s: &str) -> String {
-    let mut result = Vec::new();
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(byte) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                result.push(byte);
-                i += 3;
-                continue;
+            // Images are only taken when the clipboard holds no text:
+            // spreadsheet and office apps attach a rendered picture to every
+            // text copy, which would otherwise flood the history with
+            // screenshots of cells.
+            if want_image && !has_text_or_files {
+                match clip.image() {
+                    Read::Value(image) => {
+                        any_ok = true;
+                        let sum = clipboard::image_checksum(&image);
+                        if sum != self.last_image {
+                            self.last_image = sum.clone();
+                            new_image = Some((image, sum));
+                        }
+                    }
+                    Read::Empty => any_ok = true,
+                    Read::Failed(e) => tracing::debug!("Clipboard image read failed: {}", e),
+                }
             }
         }
-        result.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&result).to_string()
-}
 
-/// Attempt to capture text from clipboard. Returns Some if content changed.
-/// Now detects rich content types: HTML > Files > URI > PlainText.
-fn capture_text(
-    clipboard: &mut Clipboard,
-    last_checksum: &str,
-) -> Result<Option<(ClipboardItem, String)>, Box<dyn std::error::Error + Send + Sync>> {
-    let text = clipboard.get_text()?;
+        if let Some(item) = new_item {
+            self.store(item, cfg);
+        }
+        if let Some((image, sum)) = new_image {
+            self.store_image(&image, sum, cfg);
+        }
 
-    if text.trim().is_empty() {
-        return Ok(None);
-    }
-
-    // Normalize text to prevent encoding-caused duplicates
-    let normalized = text.replace("\r\n", "\n").trim().to_string();
-
-    // Compute checksum on normalized text
-    let mut hasher = Sha256::new();
-    hasher.update(normalized.as_bytes());
-    let checksum = hex::encode(hasher.finalize());
-
-    if checksum == last_checksum {
-        return Ok(None);
-    }
-
-    // Priority detection: HTML > Files > URI > PlainText
-    // 1. Try HTML via Wayland
-    if let Some(html) = try_get_html_wayland() {
-        let preview = html2text::from_read(html.as_bytes(), 200)
-            .unwrap_or_default()
-            .chars()
-            .take(200)
-            .collect::<String>()
-            .trim()
-            .to_string();
-        let preview = if preview.is_empty() {
-            normalized.chars().take(200).collect::<String>()
+        if any_ok {
+            Outcome::Ok
         } else {
-            preview
-        };
-        let size = html.len() as u64;
-        let item = ClipboardItem::new(ContentType::Html, html, preview, checksum.clone(), size);
-        return Ok(Some((item, checksum)));
+            Outcome::Failed
+        }
     }
 
-    // 2. Try file list via Wayland
-    if let Some(files) = try_get_files_wayland() {
-        let content = serde_json::to_string(&files).unwrap_or_else(|_| "[]".to_string());
-        let preview = if files.len() <= 3 {
-            files
-                .iter()
-                .map(|f| {
-                    std::path::Path::new(f)
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| f.clone())
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        } else {
-            let first3: Vec<_> = files[..3]
-                .iter()
-                .map(|f| {
-                    std::path::Path::new(f)
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| f.clone())
-                })
-                .collect();
-            format!("{} +{} more", first3.join(", "), files.len() - 3)
-        };
-        let size = content.len() as u64;
-        let item = ClipboardItem::new(ContentType::Files, content, preview, checksum.clone(), size);
-        return Ok(Some((item, checksum)));
+    fn store_image(&mut self, image: &clipboard::RgbaImage, sum: String, cfg: &AppConfig) {
+        // A known image is only moved to the top — no second PNG on disk.
+        if self.db.has_checksum(&sum).unwrap_or(false) {
+            let bump = ClipboardItem::new(
+                shared::models::ContentType::Image,
+                String::new(),
+                String::new(),
+                sum,
+                0,
+            );
+            self.store(bump, cfg);
+            return;
+        }
+        match clipboard::store_image(image, sum, cfg.storage.max_item_size_bytes) {
+            Ok(Some(item)) => {
+                let blob = item.content.clone();
+                if !self.store(item, cfg) {
+                    let _ = std::fs::remove_file(blob);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => tracing::error!("Could not store clipboard image: {}", e),
+        }
     }
 
-    // 3. Check for single URI
-    let trimmed = normalized.trim();
-    if (trimmed.starts_with("http://") || trimmed.starts_with("https://"))
-        && !trimmed.contains('\n')
-        && trimmed.len() < 2048
-    {
-        // Extract domain from URL for preview
-        let preview = trimmed
-            .strip_prefix("https://")
-            .or_else(|| trimmed.strip_prefix("http://"))
-            .and_then(|s| s.split('/').next())
-            .unwrap_or(trimmed)
-            .to_string();
-        let size = normalized.len() as u64;
-        let item = ClipboardItem::new(
-            ContentType::Uri,
-            normalized,
-            preview,
-            checksum.clone(),
-            size,
-        );
-        return Ok(Some((item, checksum)));
+    /// Insert `item` unless the source app is blacklisted. Returns true when
+    /// a new row was created.
+    fn store(&mut self, mut item: ClipboardItem, cfg: &AppConfig) -> bool {
+        // Looked up only now, for content that is actually new: asking the
+        // desktop for the focused window on every poll was the daemon's
+        // largest idle cost.
+        let app = active_app::name();
+        if let Some(app) = &app {
+            if active_app::is_blacklisted(app, &cfg.security.blacklisted_apps) {
+                tracing::debug!("Skipping capture — app '{}' is blacklisted", app);
+                return false;
+            }
+        }
+        item.app_source = app;
+
+        match self.db.insert(&item) {
+            Ok(true) => {
+                tracing::debug!(
+                    "Captured {} ({} bytes, from {:?})",
+                    item.content_type.as_str(),
+                    item.size_bytes,
+                    item.app_source
+                );
+                true
+            }
+            Ok(false) => {
+                tracing::debug!("Duplicate moved to top");
+                false
+            }
+            Err(e) => {
+                tracing::error!("DB insert error: {}", e);
+                false
+            }
+        }
     }
-
-    // 4. Plain text fallback
-    let preview = normalized.chars().take(200).collect::<String>();
-    let size = normalized.len() as u64;
-
-    let item = ClipboardItem::new(
-        ContentType::PlainText,
-        normalized,
-        preview,
-        checksum.clone(),
-        size,
-    );
-
-    Ok(Some((item, checksum)))
-}
-
-/// Attempt to capture an image from clipboard. Returns Some if content changed.
-fn capture_image(
-    clipboard: &mut Clipboard,
-    last_checksum: &str,
-    config: &AppConfig,
-) -> Result<Option<(ClipboardItem, String)>, Box<dyn std::error::Error + Send + Sync>> {
-    let img_data = clipboard.get_image()?;
-
-    let raw_bytes = &img_data.bytes;
-    if raw_bytes.is_empty() {
-        return Ok(None);
-    }
-
-    // Compute checksum of raw image bytes
-    let mut hasher = Sha256::new();
-    hasher.update(raw_bytes.as_ref());
-    let checksum = hex::encode(hasher.finalize());
-
-    if checksum == last_checksum {
-        return Ok(None);
-    }
-
-    // Check size limit
-    let size = raw_bytes.len() as u64;
-    if size > config.storage.max_item_size_bytes {
-        tracing::warn!(
-            "Image too large: {} bytes (limit: {})",
-            size,
-            config.storage.max_item_size_bytes
-        );
-        return Ok(None);
-    }
-
-    // Save as PNG file in blob directory
-    let blob_dir = AppConfig::blob_dir();
-    std::fs::create_dir_all(&blob_dir)?;
-    let filename = format!("{}.png", Uuid::new_v4());
-    let blob_path = blob_dir.join(&filename);
-
-    // Create image buffer from raw RGBA data
-    let img_buf = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
-        img_data.width as u32,
-        img_data.height as u32,
-        raw_bytes.to_vec(),
-    );
-
-    if let Some(buf) = img_buf {
-        buf.save(&blob_path)?;
-    } else {
-        // Fallback: save raw bytes
-        std::fs::write(&blob_path, raw_bytes.as_ref())?;
-    }
-
-    let preview = format!("Image {}x{}", img_data.width, img_data.height);
-    let content = blob_path.to_string_lossy().to_string();
-
-    let item = ClipboardItem::new(ContentType::Image, content, preview, checksum.clone(), size);
-
-    Ok(Some((item, checksum)))
 }

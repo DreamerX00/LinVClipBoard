@@ -1,50 +1,58 @@
-import { useRef, useEffect } from "react";
+import { forwardRef } from "react";
+import { useTranslation } from "../i18n/index.jsx";
+import Icon from "./Icon.jsx";
 
-function SearchBar({ value, onChange, placeholder, onFocus, onBlur, isRegex, onToggleRegex }) {
-    const inputRef = useRef(null);
-
-    useEffect(() => {
-        if (inputRef.current) {
-            inputRef.current.focus();
-        }
-    }, []);
+const SearchBar = forwardRef(function SearchBar(
+    { value, onChange, placeholder, onFocus, onBlur, showRegex, isRegex, onToggleRegex, error },
+    ref
+) {
+    const { t } = useTranslation();
 
     return (
-        <div className="search-bar" role="search" aria-label="Search">
-            <span className="search-icon" aria-hidden="true">🔍</span>
+        <div className={`search-bar${error ? " search-bar-error" : ""}`} role="search">
+            <Icon name="search" className="search-icon" />
             <input
-                ref={inputRef}
+                ref={ref}
                 type="text"
                 className="search-input"
-                placeholder={placeholder || "Search..."}
+                placeholder={placeholder}
                 value={value}
                 onChange={(e) => onChange(e.target.value)}
                 onFocus={onFocus}
                 onBlur={onBlur}
                 autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
                 spellCheck="false"
-                aria-label={placeholder || "Search"}
+                aria-label={placeholder}
+                aria-invalid={error ? "true" : undefined}
                 role="searchbox"
             />
-            <button
-                className={`search-regex-toggle${isRegex ? " active" : ""}`}
-                onClick={onToggleRegex}
-                title={isRegex ? "Regex mode: ON" : "Regex mode: OFF"}
-                aria-label="Toggle regex search"
-            >
-                .*
-            </button>
             {value && (
                 <button
-                    className="search-clear"
+                    type="button"
+                    className="search-btn"
                     onClick={() => onChange("")}
-                    aria-label="Clear search"
+                    title={t("search.clear")}
+                    aria-label={t("search.clear")}
                 >
-                    ✕
+                    <Icon name="x" />
+                </button>
+            )}
+            {showRegex && (
+                <button
+                    type="button"
+                    className={`search-btn search-regex-toggle${isRegex ? " active" : ""}`}
+                    onClick={onToggleRegex}
+                    title={t("search.regex")}
+                    aria-label={t("search.regex")}
+                    aria-pressed={isRegex}
+                >
+                    .*
                 </button>
             )}
         </div>
     );
-}
+});
 
 export default SearchBar;

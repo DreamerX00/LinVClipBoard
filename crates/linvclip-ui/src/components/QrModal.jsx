@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "../i18n/index.jsx";
+import Modal from "./Modal.jsx";
+import Icon from "./Icon.jsx";
 
 /**
  * Modal displaying a generated QR code for clipboard text.
@@ -11,7 +13,6 @@ function QrModal({ text, onClose, onToast }) {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
 
-    // Generate QR on mount
     useEffect(() => {
         let cancelled = false;
         (async () => {
@@ -27,48 +28,47 @@ function QrModal({ text, onClose, onToast }) {
         return () => { cancelled = true; };
     }, [text]);
 
-    const handleCopyQr = async () => {
+    const handleCopy = async () => {
         if (!text) return;
         try {
-            // Copy the original text to clipboard (user expects the content, not the QR)
+            // Copy the original text (the user expects the content, not the QR image)
             await invoke("paste_raw_text", { text });
-            onToast("✅ Copied!");
+            onToast(t("clipboard.copied"), "success");
         } catch {
-            onToast("❌ Failed");
+            onToast(t("clipboard.copy_failed"), "error");
         }
     };
 
     return (
-        <div className="qr-modal-overlay" onClick={onClose}>
-            <div className="qr-modal" onClick={(e) => e.stopPropagation()}>
-                <div className="qr-modal-header">
-                    <h3>📱 {t("context.qr_code")}</h3>
-                    <button className="qr-modal-close" onClick={onClose}>✕</button>
-                </div>
-                <div className="qr-modal-body">
-                    {loading && <div className="qr-loading">Generating…</div>}
-                    {error && <div className="qr-error">{error}</div>}
-                    {qrDataUrl && (
-                        <>
-                            <img src={qrDataUrl} alt="QR Code" className="qr-image" />
-                            <p className="qr-text-preview">
-                                {text.length > 60 ? text.slice(0, 57) + "…" : text}
-                            </p>
-                        </>
-                    )}
-                </div>
+        <Modal className="qr-modal" label={t("context.qr_code")} onClose={onClose}>
+            <div className="modal-header">
+                <Icon name="qr" />
+                <h2 className="modal-title">{t("context.qr_code")}</h2>
+                <button type="button" className="icon-btn" onClick={onClose} aria-label={t("update.close")}>
+                    <Icon name="x" />
+                </button>
+            </div>
+            <div className="qr-modal-body">
+                {loading && <div className="spinner" role="status" aria-label={t("common.loading")} />}
+                {error && <div className="inline-error" role="alert">{error}</div>}
                 {qrDataUrl && (
-                    <div className="qr-modal-footer">
-                        <button className="qr-btn" onClick={handleCopyQr}>
-                            📋 {t("context.copy")}
-                        </button>
-                        <button className="qr-btn qr-btn-secondary" onClick={onClose}>
-                            {t("update.close")}
-                        </button>
-                    </div>
+                    <>
+                        <img src={qrDataUrl} alt={t("context.qr_code")} className="qr-image" />
+                        <p className="qr-text-preview">{text}</p>
+                    </>
                 )}
             </div>
-        </div>
+            <div className="modal-actions">
+                <button type="button" className="btn" onClick={onClose}>
+                    {t("update.close")}
+                </button>
+                {qrDataUrl && (
+                    <button type="button" className="btn btn-primary" onClick={handleCopy} data-autofocus>
+                        <Icon name="copy" /> {t("context.copy")}
+                    </button>
+                )}
+            </div>
+        </Modal>
     );
 }
 

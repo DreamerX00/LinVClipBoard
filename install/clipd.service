@@ -25,14 +25,18 @@ Environment=RUST_LOG=info
 TimeoutStopSec=5
 KillSignal=SIGTERM
 
-# Resource limits
-MemoryMax=50M
-CPUQuota=5%
+# Resource limits. These are ceilings for the worst case, not what the daemon
+# normally uses (measured: ~9 MB and 0% CPU idle). Capturing one 4K
+# screenshot peaks at ~42 MB (33 MB of raw pixels plus encoder buffers), and
+# multi-monitor screenshots are larger still, so the former 50M / 5% limits
+# left no headroom exactly when an image was copied.
+MemoryMax=512M
+CPUQuota=50%
 
 # Sandboxing (systemd hardening)
 ProtectHome=read-only
 ProtectSystem=strict
-ReadWritePaths=%h/.local/share/linvclip %h/.config/linvclip %t/linvclip
+ReadWritePaths=%h/.local/share/linvclip %h/.config/linvclip %t
 NoNewPrivileges=true
 PrivateTmp=true
 

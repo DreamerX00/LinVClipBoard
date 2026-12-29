@@ -69,6 +69,8 @@ enum Commands {
     Clear,
     /// Show daemon status
     Status,
+    /// Stop the daemon (a service manager, if any, may start it again)
+    Stop,
     /// Generate shell completions
     Completions {
         /// Shell to generate completions for
@@ -144,6 +146,7 @@ async fn main() {
         },
         Commands::Clear => IpcRequest::Clear,
         Commands::Status => IpcRequest::Status,
+        Commands::Stop => IpcRequest::Shutdown,
         // Completions and Manpage are handled above and never reach here
         Commands::Completions { .. } | Commands::Manpage { .. } => unreachable!(),
     };
@@ -182,14 +185,11 @@ fn print_response(_command: &Commands, response: IpcResponse) {
                 };
 
                 let time = format_time(&item.created_at);
-                let id_short = &item.id[..8];
+                let id_short: String = item.id.chars().take(8).collect();
 
-                // Preview: truncate to 60 chars
-                let preview = if item.preview_text.len() > 60 {
-                    format!("{}...", &item.preview_text[..57])
-                } else {
-                    item.preview_text.clone()
-                };
+                // Preview: truncate to 60 chars. Counted in characters —
+                // slicing bytes panics in the middle of a multi-byte character.
+                let preview = truncate_chars(&item.preview_text, 60);
                 // Replace newlines for display
                 let preview = preview.replace('\n', "↵ ");
 
@@ -222,11 +222,7 @@ fn print_response(_command: &Commands, response: IpcResponse) {
             println!("  Size: {} bytes", item.size_bytes);
             println!("  Created: {}", item.created_at.format("%Y-%m-%d %H:%M:%S"));
             if item.content_type != ContentType::Image {
-                let preview = if item.preview_text.len() > 200 {
-                    format!("{}...", &item.preview_text[..197])
-                } else {
-                    item.preview_text.clone()
-                };
+                let preview = truncate_chars(&item.preview_text, 200);
                 println!("  Preview: {}", preview);
             }
         }
@@ -244,6 +240,7 @@ fn print_response(_command: &Commands, response: IpcResponse) {
             uptime_secs,
             total_items,
             db_size_bytes,
+            ..
         } => {
             println!("{}", "📊 LinVClipBoard Status".bold().cyan());
             println!("  Uptime:      {}", format_duration(uptime_secs).yellow());
@@ -267,6 +264,16 @@ fn print_response(_command: &Commands, response: IpcResponse) {
         IpcResponse::Snippet(s) => {
             println!("{}", serde_json::to_string_pretty(&s).unwrap_or_default());
         }
+    }
+}
+
+/// Shorten `text` to at most `max` characters, ending in "..." when cut.
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        let kept: String = text.chars().take(max.saturating_sub(3)).collect();
+        format!("{}...", kept)
     }
 }
 

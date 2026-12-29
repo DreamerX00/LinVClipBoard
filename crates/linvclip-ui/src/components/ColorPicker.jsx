@@ -2,6 +2,7 @@ import { useState, useCallback } from "react";
 import { HexColorPicker } from "react-colorful";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "../i18n/index.jsx";
+import Icon from "./Icon.jsx";
 
 const presets = [
     "#ff0000", "#ff8800", "#ffff00", "#00ff00", "#0088ff",
@@ -42,84 +43,94 @@ function ColorPicker({ onToast }) {
     const [format, setFormat] = useState("hex");
     const [history, setHistory] = useState(() => {
         try {
-            return JSON.parse(localStorage.getItem("color_history") || "[]");
+            const stored = JSON.parse(localStorage.getItem("color_history") || "[]");
+            return Array.isArray(stored) ? stored : [];
         } catch { return []; }
     });
 
     const formatColor = useCallback((c, fmt) => {
-        if (fmt === "hex") return c;
         if (fmt === "rgb") return hexToRgb(c);
         if (fmt === "hsl") return hexToHsl(c);
         return c;
     }, []);
 
+    const currentFormatted = formatColor(color, format);
+
     const handleCopy = async () => {
-        const text = formatColor(color, format);
         try {
-            await invoke("paste_raw_text", { text });
-            const updated = [text, ...history.filter(h => h !== text)].slice(0, 20);
+            await invoke("paste_raw_text", { text: currentFormatted });
+            const updated = [color, ...history.filter((h) => h !== color)].slice(0, 20);
             setHistory(updated);
             localStorage.setItem("color_history", JSON.stringify(updated));
-            onToast(`🎨 Copied ${text}`);
+            onToast(`${t("clipboard.copied")} ${currentFormatted}`, "success");
         } catch {
-            onToast("❌ Failed to copy color");
+            onToast(t("clipboard.copy_failed"), "error");
         }
     };
 
-    const currentFormatted = formatColor(color, format);
+    const swatches = history.filter((c) => /^#[0-9a-f]{6}$/i.test(c));
 
     return (
-        <div className="color-picker">
+        <div className="color-picker scroll-area">
             <div className="color-picker-main">
                 <HexColorPicker color={color} onChange={setColor} />
             </div>
-            <div className="color-preview-row">
-                <div className="color-swatch" style={{ background: color }} />
-                <div className="color-value">{currentFormatted}</div>
-            </div>
-            <div className="color-controls">
-                <select
-                    className="color-format-select"
-                    value={format}
-                    onChange={(e) => setFormat(e.target.value)}
-                >
-                    <option value="hex">HEX</option>
-                    <option value="rgb">RGB</option>
-                    <option value="hsl">HSL</option>
-                </select>
-                <button className="color-copy-btn" onClick={handleCopy}>
-                    Copy
-                </button>
-            </div>
-            <div className="color-presets">
-                {presets.map((c) => (
-                    <button
-                        key={c}
-                        className={`color-preset-swatch${c === color ? " active" : ""}`}
-                        style={{ background: c }}
-                        onClick={() => setColor(c)}
-                        title={c}
-                    />
-                ))}
-            </div>
-            {history.length > 0 && (
-                <div className="color-history">
-                    <div className="color-history-label">{t("emoji.recent")}</div>
-                    <div className="color-history-swatches">
-                        {history.map((c) => (
+            <div className="color-side">
+                <div className="color-preview-row">
+                    <span className="color-swatch" style={{ background: color }} />
+                    <span className="color-value">{currentFormatted}</span>
+                </div>
+                <div className="color-controls">
+                    <div className="segmented" role="radiogroup" aria-label={t("colors.format")}>
+                        {["hex", "rgb", "hsl"].map((f) => (
                             <button
-                                key={c}
-                                className="color-history-swatch"
-                                style={{ background: c.startsWith("#") ? c : undefined }}
-                                onClick={() => {
-                                    if (c.startsWith("#")) setColor(c);
-                                }}
-                                title={c}
-                            />
+                                type="button"
+                                key={f}
+                                role="radio"
+                                aria-checked={format === f}
+                                className={`segmented-btn${format === f ? " active" : ""}`}
+                                onClick={() => setFormat(f)}
+                            >
+                                {f.toUpperCase()}
+                            </button>
                         ))}
                     </div>
+                    <button type="button" className="btn btn-primary" onClick={handleCopy}>
+                        <Icon name="copy" /> {t("context.copy")}
+                    </button>
                 </div>
-            )}
+                <div className="color-swatch-grid" role="group" aria-label={t("colors.presets")}>
+                    {presets.map((c) => (
+                        <button
+                            type="button"
+                            key={c}
+                            className={`color-dot${c === color ? " active" : ""}`}
+                            style={{ background: c }}
+                            onClick={() => setColor(c)}
+                            title={c}
+                            aria-label={c}
+                        />
+                    ))}
+                </div>
+                {swatches.length > 0 && (
+                    <>
+                        <h3 className="section-label">{t("emoji.recent")}</h3>
+                        <div className="color-swatch-grid">
+                            {swatches.map((c) => (
+                                <button
+                                    type="button"
+                                    key={c}
+                                    className={`color-dot${c === color ? " active" : ""}`}
+                                    style={{ background: c }}
+                                    onClick={() => setColor(c)}
+                                    title={c}
+                                    aria-label={c}
+                                />
+                            ))}
+                        </div>
+                    </>
+                )}
+            </div>
         </div>
     );
 }

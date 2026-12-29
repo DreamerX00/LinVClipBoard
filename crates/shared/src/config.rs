@@ -110,10 +110,30 @@ pub struct UiConfig {
     /// Number of recent items to show in the system tray menu (3–15).
     #[serde(default = "default_tray_items")]
     pub tray_items: u32,
+    /// Hide the overlay when it loses focus (like the Windows Win+V panel).
+    #[serde(default = "default_true")]
+    pub hide_on_blur: bool,
+    /// After picking an item, paste it straight into the previously focused
+    /// app (Ctrl+V is simulated). When false the item is only copied.
+    #[serde(default = "default_true")]
+    pub auto_paste: bool,
+    /// Bumped by one-time config migrations (see `AppConfig::migrate`).
+    #[serde(default)]
+    pub config_version: u32,
 }
 
-fn default_shortcut() -> String {
-    "Ctrl+/".to_string()
+/// Current `ui.config_version`.
+pub const CONFIG_VERSION: u32 = 1;
+
+/// The shortcut that opens the overlay on a fresh install: `Super+V` on
+/// Windows (replacing the built-in Win+V clipboard panel), `Ctrl+/` elsewhere
+/// (GNOME and KDE bind Super+V themselves).
+pub fn default_shortcut() -> String {
+    if cfg!(windows) {
+        "Super+V".to_string()
+    } else {
+        "Ctrl+/".to_string()
+    }
 }
 
 fn default_language() -> String {
@@ -167,12 +187,15 @@ impl Default for AppConfig {
                 theme: "auto".to_string(),
                 window_width: 420,
                 window_height: 520,
-                shortcut: "Ctrl+/".to_string(),
+                shortcut: default_shortcut(),
                 language: "en".to_string(),
                 zoom: 100,
                 window_position: "mouse".to_string(),
                 accent_color: "auto".to_string(),
                 tray_items: 5,
+                hide_on_blur: true,
+                auto_paste: true,
+                config_version: CONFIG_VERSION,
             },
             features: FeaturesConfig::default(),
             gif: GifConfig::default(),
@@ -185,39 +208,53 @@ impl Default for AppConfig {
     }
 }
 
+/// Name of the environment variable that selects a separate instance.
+///
+/// `LINVCLIP_INSTANCE=dev` makes the daemon, CLI and UI use their own config
+/// directory, data directory and IPC endpoint (`linvclip-dev`), so a
+/// development build can run next to an installed copy without sharing its
+/// history or fighting over its socket.
+pub const INSTANCE_ENV: &str = "LINVCLIP_INSTANCE";
+
+/// `""` for the default instance, `"-<name>"` when `LINVCLIP_INSTANCE` is set.
+/// Only `[A-Za-z0-9_-]` survives, so the value is safe in file and pipe names.
+pub fn instance_suffix() -> String {
+    let raw = std::env::var(INSTANCE_ENV).unwrap_or_default();
+    let clean: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(32)
+        .collect();
+    if clean.is_empty() {
+        String::new()
+    } else {
+        format!("-{}", clean)
+    }
+}
+
 impl AppConfig {
+    fn dir_name() -> String {
+        let base = if cfg!(windows) {
+            "LinVClipBoard"
+        } else {
+            "linvclip"
+        };
+        format!("{}{}", base, instance_suffix())
+    }
+
     /// Path to the config file.
     pub fn config_path() -> PathBuf {
-        #[cfg(unix)]
-        {
-            dirs::config_dir()
-                .unwrap_or_else(|| PathBuf::from("~/.config"))
-                .join("linvclip")
-                .join("config.toml")
-        }
-        #[cfg(windows)]
-        {
-            dirs::config_dir()
-                .unwrap_or_else(|| PathBuf::from(r"C:\Users\Default\AppData\Roaming"))
-                .join("LinVClipBoard")
-                .join("config.toml")
-        }
+        dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(Self::dir_name())
+            .join("config.toml")
     }
 
     /// Path to the data directory.
     pub fn data_dir() -> PathBuf {
-        #[cfg(unix)]
-        {
-            dirs::data_local_dir()
-                .unwrap_or_else(|| PathBuf::from("~/.local/share"))
-                .join("linvclip")
-        }
-        #[cfg(windows)]
-        {
-            dirs::data_local_dir()
-                .unwrap_or_else(|| PathBuf::from(r"C:\Users\Default\AppData\Local"))
-                .join("LinVClipBoard")
-        }
+        dirs::data_local_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(Self::dir_name())
     }
 
     /// Path to the blob storage directory.
@@ -230,59 +267,110 @@ impl AppConfig {
         Self::data_dir().join("clipboard.db")
     }
 
+    /// Directory for log files (the Windows daemon has no console).
+    pub fn log_dir() -> PathBuf {
+        Self::data_dir().join("logs")
+    }
+
     /// Path to the IPC transport endpoint.
     /// Unix: Unix domain socket at `/run/user/<uid>/linvclip.sock` or `/tmp/linvclip-<uid>.sock`.
     /// Windows: Named pipe at `\\.\pipe\LinVClipBoard`.
     pub fn socket_path() -> PathBuf {
+        Self::endpoint("")
+    }
+
+    /// Endpoint the running UI listens on, so a second `linvclip-ui` launch
+    /// (or `linvclip-ui --toggle` from a desktop keybinding) can reach it.
+    pub fn ui_socket_path() -> PathBuf {
+        Self::endpoint("-ui")
+    }
+
+    fn endpoint(kind: &str) -> PathBuf {
+        let suffix = instance_suffix();
         #[cfg(unix)]
         {
             let uid = unsafe { libc::getuid() };
-            let run_dir = PathBuf::from(format!("/run/user/{}", uid));
-            if run_dir.exists() {
-                run_dir.join("linvclip.sock")
+            // $XDG_RUNTIME_DIR when the session defines it (it is
+            // /run/user/<uid> on systemd systems), so daemon, CLI and UI
+            // agree even where the runtime dir lives somewhere else.
+            let run_dir = std::env::var_os("XDG_RUNTIME_DIR")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute() && p.is_dir())
+                .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", uid)));
+            if run_dir.is_dir() {
+                run_dir.join(format!("linvclip{}{}.sock", kind, suffix))
             } else {
-                PathBuf::from(format!("/tmp/linvclip-{}.sock", uid))
+                PathBuf::from(format!("/tmp/linvclip{}{}-{}.sock", kind, suffix, uid))
             }
         }
         #[cfg(windows)]
         {
-            PathBuf::from(r"\\.\pipe\LinVClipBoard")
+            PathBuf::from(format!(r"\\.\pipe\LinVClipBoard{}{}", kind, suffix))
         }
     }
 
     /// Load config from file, or create with defaults if missing.
     pub fn load() -> Self {
         let path = Self::config_path();
-        if path.exists() {
-            match std::fs::read_to_string(&path) {
-                Ok(content) => match toml::from_str::<AppConfig>(&content) {
-                    Ok(config) => return config,
-                    Err(e) => {
-                        tracing::warn!("Failed to parse config: {}, using defaults", e);
-                    }
-                },
-                Err(e) => {
-                    tracing::warn!("Failed to read config: {}, using defaults", e);
-                }
-            }
-        } else {
-            // Create default config file
+        if !path.exists() {
             let config = AppConfig::default();
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            match toml::to_string_pretty(&config) {
-                Ok(content) => {
-                    let _ = std::fs::write(&path, content);
-                    tracing::info!("Created default config at {:?}", path);
-                }
-                Err(e) => {
-                    tracing::warn!("Failed to serialize default config: {}", e);
-                }
+            match config.save() {
+                Ok(()) => tracing::info!("Created default config at {:?}", path),
+                Err(e) => tracing::warn!("Failed to write default config: {}", e),
             }
             return config;
         }
-        AppConfig::default()
+        match std::fs::read_to_string(&path) {
+            Ok(content) => match toml::from_str::<AppConfig>(&content) {
+                Ok(mut config) => {
+                    if config.migrate() {
+                        if let Err(e) = config.save() {
+                            tracing::warn!("Failed to save migrated config: {}", e);
+                        }
+                    }
+                    config
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to parse config: {}, using defaults", e);
+                    AppConfig::default()
+                }
+            },
+            Err(e) => {
+                tracing::warn!("Failed to read config: {}, using defaults", e);
+                AppConfig::default()
+            }
+        }
+    }
+
+    /// Apply one-time migrations. Returns true when anything changed.
+    ///
+    /// v0 → v1: configs written before v3.4 stored the old cross-platform
+    /// default `Ctrl+/` explicitly. On Windows the default is now `Super+V`,
+    /// so an untouched old default is upgraded once; any other value is a
+    /// deliberate choice and is kept.
+    pub fn migrate(&mut self) -> bool {
+        if self.ui.config_version >= CONFIG_VERSION {
+            return false;
+        }
+        if cfg!(windows) && self.ui.shortcut == "Ctrl+/" {
+            self.ui.shortcut = default_shortcut();
+        }
+        self.ui.config_version = CONFIG_VERSION;
+        true
+    }
+
+    /// Write the config to disk atomically (temp file + rename), so a reader
+    /// never sees a half-written file.
+    pub fn save(&self) -> std::io::Result<()> {
+        let path = Self::config_path();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let content = toml::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, content)?;
+        std::fs::rename(&tmp, &path)
     }
 }
 
@@ -339,5 +427,30 @@ expiry_days = 30
         let json = serde_json::to_string(&cfg).unwrap();
         let back: AppConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(back.gif, GifConfig::default());
+    }
+
+    #[test]
+    fn new_ui_fields_default_when_missing() {
+        let cfg: AppConfig = toml::from_str(MINIMAL).unwrap();
+        assert!(cfg.ui.hide_on_blur);
+        assert!(cfg.ui.auto_paste);
+        assert_eq!(cfg.ui.config_version, 0);
+        assert_eq!(cfg.ui.shortcut, default_shortcut());
+    }
+
+    #[test]
+    fn migration_runs_once_and_keeps_custom_shortcuts() {
+        let mut cfg: AppConfig = toml::from_str(MINIMAL).unwrap();
+        cfg.ui.shortcut = "Alt+C".to_string();
+        assert!(cfg.migrate());
+        assert_eq!(cfg.ui.shortcut, "Alt+C");
+        assert_eq!(cfg.ui.config_version, CONFIG_VERSION);
+        assert!(!cfg.migrate());
+
+        let mut old: AppConfig = toml::from_str(MINIMAL).unwrap();
+        old.ui.shortcut = "Ctrl+/".to_string();
+        old.migrate();
+        let expected = if cfg!(windows) { "Super+V" } else { "Ctrl+/" };
+        assert_eq!(old.ui.shortcut, expected);
     }
 }

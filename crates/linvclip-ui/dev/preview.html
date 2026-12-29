@@ -1,0 +1,25 @@
+<!doctype html>
+<!--
+  Dev-only preview harness: the real app running against dev/mock-tauri.js.
+
+    npx vite --port 14731 --strictPort
+    http://localhost:14731/dev/preview.html?theme=light&zoom=150&lang=pt
+
+  The checkerboard behind the app stands in for the desktop showing through
+  the transparent, frameless Tauri window. See mock-tauri.js for parameters.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LinVClipBoard — UI preview</title>
+    <style>
+      html { background: repeating-conic-gradient(#8a8a8a 0% 25%, #b5b5b5 0% 50%) 50% / 24px 24px; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./mock-tauri.js"></script>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

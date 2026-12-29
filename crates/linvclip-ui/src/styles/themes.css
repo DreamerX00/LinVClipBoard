@@ -1,0 +1,312 @@
+/* ============================================
+   LinVClipBoard — theme palettes
+   ============================================
+   Each theme sets the same semantic variables:
+     Backgrounds : --bg-primary (window), --bg-secondary (header / footer / panels),
+                   --bg-glass (cards, inputs), --bg-glass-hover, --bg-glass-active,
+                   --bg-selected, --bg-pinned
+     Text        : --text-primary, --text-secondary, --text-tertiary, --text-dimmed
+     Accent      : --accent, --accent-glow, --accent-hover, --accent-active
+     Status      : --danger, --danger-hover, --warning, --success
+     Borders     : --border, --border-focus
+     Shadows     : --shadow-sm, --shadow-md, --shadow-lg, --shadow-glow
+
+   --bg-primary and --bg-secondary are opaque on purpose: a translucent
+   window surface (let alone backdrop-filter) repaints badly under WebKitGTK.
+   The applied theme is chosen by ConfigContext via html[data-theme].
+   ============================================ */
+
+/* ──── Default Dark ──── */
+[data-theme="dark"] {
+    color-scheme: dark;
+    --bg-primary: rgb(15, 15, 25);
+    --bg-secondary: rgb(25, 25, 40);
+    --bg-glass: rgba(35, 35, 55, 0.92);
+    --bg-glass-hover: rgba(50, 50, 75, 0.94);
+    --bg-glass-active: rgba(60, 60, 85, 0.96);
+    --bg-selected: rgba(99, 102, 241, 0.35);
+    --bg-pinned: rgba(245, 158, 11, 0.12);
+
+    --text-primary: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-tertiary: #94a3b8;
+    --text-dimmed: #64748b;
+
+    --accent: #818cf8;
+    --accent-glow: rgba(129, 140, 248, 0.3);
+    --accent-hover: #a5b4fc;
+    --accent-active: #6366f1;
+
+    --danger: #f87171;
+    --danger-hover: #fca5a5;
+    --warning: #fbbf24;
+    --success: #34d399;
+
+    --border: rgba(148, 163, 184, 0.12);
+    --border-focus: rgba(129, 140, 248, 0.5);
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
+    --shadow-glow: 0 0 20px rgba(129, 140, 248, 0.15);
+}
+
+/* ──── Light ──── */
+[data-theme="light"] {
+    color-scheme: light;
+    --bg-primary: rgb(248, 250, 252);
+    --bg-secondary: rgb(241, 245, 249);
+    --bg-glass: rgba(226, 232, 240, 0.80);
+    --bg-glass-hover: rgba(203, 213, 225, 0.85);
+    --bg-glass-active: rgba(186, 198, 210, 0.90);
+    --bg-selected: rgba(99, 102, 241, 0.18);
+    --bg-pinned: rgba(245, 158, 11, 0.10);
+
+    --text-primary: #1e293b;
+    --text-secondary: #475569;
+    --text-tertiary: #64748b;
+    --text-dimmed: #94a3b8;
+
+    --accent: #6366f1;
+    --accent-glow: rgba(99, 102, 241, 0.2);
+    --accent-hover: #818cf8;
+    --accent-active: #4f46e5;
+
+    --danger: #ef4444;
+    --danger-hover: #dc2626;
+    --warning: #f59e0b;
+    --success: #10b981;
+
+    --border: rgba(100, 116, 139, 0.18);
+    --border-focus: rgba(99, 102, 241, 0.5);
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
+    --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.10);
+    --shadow-glow: 0 0 20px rgba(99, 102, 241, 0.08);
+}
+
+/* ──── Catppuccin Latte (light) ──── */
+[data-theme="catppuccin-latte"] {
+    color-scheme: light;
+    --bg-primary: rgb(239, 241, 245);
+    --bg-secondary: rgb(230, 233, 239);
+    --bg-glass: rgba(220, 224, 232, 0.88);
+    --bg-glass-hover: rgba(204, 208, 218, 0.90);
+    --bg-glass-active: rgba(188, 192, 204, 0.92);
+    --bg-selected: rgba(30, 102, 245, 0.18);
+    --bg-pinned: rgba(223, 142, 29, 0.10);
+
+    --text-primary: #4c4f69;
+    --text-secondary: #5c5f77;
+    --text-tertiary: #6c6f85;
+    --text-dimmed: #8c8fa1;
+
+    --accent: #1e66f5;
+    --accent-glow: rgba(30, 102, 245, 0.2);
+    --accent-hover: #4580f7;
+    --accent-active: #1559d4;
+
+    --danger: #d20f39;
+    --danger-hover: #e6325a;
+    --warning: #df8e1d;
+    --success: #40a02b;
+
+    --border: rgba(108, 111, 133, 0.18);
+    --border-focus: rgba(30, 102, 245, 0.5);
+
+    --shadow-sm: 0 1px 2px rgba(76, 79, 105, 0.06);
+    --shadow-md: 0 4px 12px rgba(76, 79, 105, 0.08);
+    --shadow-lg: 0 8px 32px rgba(76, 79, 105, 0.10);
+    --shadow-glow: 0 0 20px rgba(30, 102, 245, 0.08);
+}
+
+/* ──── Catppuccin Frappé (dark) ──── */
+[data-theme="catppuccin-frappe"] {
+    color-scheme: dark;
+    --bg-primary: rgb(48, 52, 70);
+    --bg-secondary: rgb(41, 44, 60);
+    --bg-glass: rgba(55, 59, 77, 0.92);
+    --bg-glass-hover: rgba(65, 69, 89, 0.94);
+    --bg-glass-active: rgba(73, 77, 100, 0.96);
+    --bg-selected: rgba(140, 170, 238, 0.30);
+    --bg-pinned: rgba(229, 200, 144, 0.12);
+
+    --text-primary: #c6d0f5;
+    --text-secondary: #b5bfe2;
+    --text-tertiary: #a5adce;
+    --text-dimmed: #838ba7;
+
+    --accent: #8caaee;
+    --accent-glow: rgba(140, 170, 238, 0.3);
+    --accent-hover: #a6bdf2;
+    --accent-active: #7291e4;
+
+    --danger: #e78284;
+    --danger-hover: #ed9fa0;
+    --warning: #e5c890;
+    --success: #a6d189;
+
+    --border: rgba(165, 173, 206, 0.12);
+    --border-focus: rgba(140, 170, 238, 0.5);
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
+    --shadow-glow: 0 0 20px rgba(140, 170, 238, 0.15);
+}
+
+/* ──── Catppuccin Macchiato (dark) ──── */
+[data-theme="catppuccin-macchiato"] {
+    color-scheme: dark;
+    --bg-primary: rgb(36, 39, 58);
+    --bg-secondary: rgb(30, 32, 48);
+    --bg-glass: rgba(44, 47, 67, 0.92);
+    --bg-glass-hover: rgba(54, 58, 79, 0.94);
+    --bg-glass-active: rgba(63, 67, 90, 0.96);
+    --bg-selected: rgba(138, 173, 244, 0.30);
+    --bg-pinned: rgba(238, 212, 159, 0.12);
+
+    --text-primary: #cad3f5;
+    --text-secondary: #b8c0e0;
+    --text-tertiary: #a5adcb;
+    --text-dimmed: #8087a2;
+
+    --accent: #8aadf4;
+    --accent-glow: rgba(138, 173, 244, 0.3);
+    --accent-hover: #a4bff6;
+    --accent-active: #709bec;
+
+    --danger: #ed8796;
+    --danger-hover: #f2a1ad;
+    --warning: #eed49f;
+    --success: #a6da95;
+
+    --border: rgba(165, 173, 203, 0.12);
+    --border-focus: rgba(138, 173, 244, 0.5);
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
+    --shadow-glow: 0 0 20px rgba(138, 173, 244, 0.15);
+}
+
+/* ──── Catppuccin Mocha (dark) ──── */
+[data-theme="catppuccin-mocha"] {
+    color-scheme: dark;
+    --bg-primary: rgb(30, 30, 46);
+    --bg-secondary: rgb(24, 24, 37);
+    --bg-glass: rgba(39, 39, 58, 0.92);
+    --bg-glass-hover: rgba(49, 50, 68, 0.94);
+    --bg-glass-active: rgba(59, 60, 78, 0.96);
+    --bg-selected: rgba(137, 180, 250, 0.30);
+    --bg-pinned: rgba(249, 226, 175, 0.12);
+
+    --text-primary: #cdd6f4;
+    --text-secondary: #bac2de;
+    --text-tertiary: #a6adc8;
+    --text-dimmed: #7f849c;
+
+    --accent: #89b4fa;
+    --accent-glow: rgba(137, 180, 250, 0.3);
+    --accent-hover: #a3c5fb;
+    --accent-active: #6fa3f9;
+
+    --danger: #f38ba8;
+    --danger-hover: #f6a3b9;
+    --warning: #f9e2af;
+    --success: #a6e3a1;
+
+    --border: rgba(166, 173, 200, 0.12);
+    --border-focus: rgba(137, 180, 250, 0.5);
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
+    --shadow-glow: 0 0 20px rgba(137, 180, 250, 0.15);
+}
+
+/* ──── Nord (dark) ──── */
+[data-theme="nord"] {
+    color-scheme: dark;
+    --bg-primary: rgb(46, 52, 64);
+    --bg-secondary: rgb(41, 46, 56);
+    --bg-glass: rgba(59, 66, 82, 0.92);
+    --bg-glass-hover: rgba(67, 76, 94, 0.94);
+    --bg-glass-active: rgba(76, 86, 106, 0.96);
+    --bg-selected: rgba(136, 192, 208, 0.25);
+    --bg-pinned: rgba(235, 203, 139, 0.12);
+
+    --text-primary: #eceff4;
+    --text-secondary: #e5e9f0;
+    --text-tertiary: #d8dee9;
+    --text-dimmed: #a0a8b7;
+
+    --accent: #88c0d0;
+    --accent-glow: rgba(136, 192, 208, 0.3);
+    --accent-hover: #8fbcbb;
+    --accent-active: #5e81ac;
+
+    --danger: #bf616a;
+    --danger-hover: #d08770;
+    --warning: #ebcb8b;
+    --success: #a3be8c;
+
+    --border: rgba(216, 222, 233, 0.12);
+    --border-focus: rgba(136, 192, 208, 0.5);
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
+    --shadow-glow: 0 0 20px rgba(136, 192, 208, 0.15);
+}
+
+/* ──── Dracula (dark) ──── */
+[data-theme="dracula"] {
+    color-scheme: dark;
+    --bg-primary: rgb(40, 42, 54);
+    --bg-secondary: rgb(33, 34, 44);
+    --bg-glass: rgba(68, 71, 90, 0.92);
+    --bg-glass-hover: rgba(78, 81, 102, 0.94);
+    --bg-glass-active: rgba(88, 91, 112, 0.96);
+    --bg-selected: rgba(189, 147, 249, 0.25);
+    --bg-pinned: rgba(241, 250, 140, 0.10);
+
+    --text-primary: #f8f8f2;
+    --text-secondary: #e0e0d8;
+    --text-tertiary: #bfbfb6;
+    --text-dimmed: #6272a4;
+
+    --accent: #bd93f9;
+    --accent-glow: rgba(189, 147, 249, 0.3);
+    --accent-hover: #caa6fc;
+    --accent-active: #a87cf5;
+
+    --danger: #ff5555;
+    --danger-hover: #ff7777;
+    --warning: #f1fa8c;
+    --success: #50fa7b;
+
+    --border: rgba(98, 114, 164, 0.25);
+    --border-focus: rgba(189, 147, 249, 0.5);
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
+    --shadow-glow: 0 0 20px rgba(189, 147, 249, 0.15);
+}
+
+/* Text colour for content sitting on --accent. Pastel accents on the dark
+   themes need dark text; ConfigContext overrides this for custom accents. */
+:root {
+    --on-accent: #ffffff;
+}
+
+[data-theme="dark"],
+[data-theme="catppuccin-frappe"],
+[data-theme="catppuccin-macchiato"],
+[data-theme="catppuccin-mocha"],
+[data-theme="nord"],
+[data-theme="dracula"] {
+    --on-accent: #11111b;
+}

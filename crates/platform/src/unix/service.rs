@@ -1,8 +1,12 @@
 use crate::error::PlatformError;
 use crate::traits::ServiceManager;
 use std::path::PathBuf;
-use std::process::Command;
 
+/// Autostart of the overlay UI through an XDG autostart entry
+/// (`~/.config/autostart/linvclipboard.desktop`).
+///
+/// The clipboard daemon itself is a systemd user service installed by the
+/// package; this only controls whether the tray/overlay app starts at login.
 pub struct UnixServiceManager;
 
 impl Default for UnixServiceManager {
@@ -11,85 +15,82 @@ impl Default for UnixServiceManager {
     }
 }
 
+const ENTRY_NAME: &str = "linvclipboard.desktop";
+
 impl UnixServiceManager {
     pub fn new() -> Self {
         Self
     }
 
-    fn config_dir() -> PathBuf {
+    fn user_entry() -> PathBuf {
         dirs::config_dir()
-            .unwrap_or_else(|| PathBuf::from("~/.config"))
-            .join("systemd")
-            .join("user")
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("autostart")
+            .join(ENTRY_NAME)
+    }
+
+    fn system_entry() -> PathBuf {
+        PathBuf::from("/etc/xdg/autostart").join(ENTRY_NAME)
+    }
+
+    fn is_hidden(path: &std::path::Path) -> bool {
+        std::fs::read_to_string(path)
+            .map(|c| {
+                c.lines().any(|l| {
+                    let l = l.trim();
+                    l.eq_ignore_ascii_case("Hidden=true")
+                        || l.eq_ignore_ascii_case("X-GNOME-Autostart-enabled=false")
+                })
+            })
+            .unwrap_or(false)
     }
 }
 
 impl ServiceManager for UnixServiceManager {
     fn register_autostart(&self, app_path: &str) -> Result<(), PlatformError> {
-        let service_content = format!(
-            "[Unit]
-Description=LinVClipBoard Clipboard Daemon
-After=graphical-session.target
-
-[Service]
-ExecStart={}
-Restart=on-failure
-RestartSec=2
-
-[Install]
-WantedBy=default.target
-",
+        let entry = format!(
+            "[Desktop Entry]\n\
+             Type=Application\n\
+             Name=LinVClipBoard\n\
+             Comment=Clipboard history overlay\n\
+             Exec={} --hidden\n\
+             Icon=linvclipboard\n\
+             StartupNotify=false\n\
+             NoDisplay=true\n\
+             X-GNOME-Autostart-enabled=true\n",
             app_path
         );
-
-        let service_dir = Self::config_dir();
-        std::fs::create_dir_all(&service_dir)
-            .map_err(|e| PlatformError::Service(format!("cannot create systemd dir: {}", e)))?;
-
-        let service_path = service_dir.join("clipd.service");
-        std::fs::write(&service_path, &service_content)
-            .map_err(|e| PlatformError::Service(format!("cannot write service file: {}", e)))?;
-
-        let _ = Command::new("systemctl")
-            .args(["--user", "daemon-reload"])
-            .status();
-        let _ = Command::new("systemctl")
-            .args(["--user", "enable", "clipd.service"])
-            .status();
-        let _ = Command::new("systemctl")
-            .args(["--user", "start", "clipd.service"])
-            .status();
-
+        let path = Self::user_entry();
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&path, entry)?;
         Ok(())
     }
 
     fn unregister_autostart(&self) -> Result<(), PlatformError> {
-        let _ = Command::new("systemctl")
-            .args(["--user", "stop", "clipd.service"])
-            .status();
-        let _ = Command::new("systemctl")
-            .args(["--user", "disable", "clipd.service"])
-            .status();
-
-        let service_path = Self::config_dir().join("clipd.service");
-        if service_path.exists() {
-            let _ = std::fs::remove_file(&service_path);
+        let path = Self::user_entry();
+        if Self::system_entry().exists() {
+            // A system-wide entry can only be switched off by shadowing it.
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(
+                &path,
+                "[Desktop Entry]\nType=Application\nName=LinVClipBoard\nHidden=true\n",
+            )?;
+        } else if path.exists() {
+            std::fs::remove_file(&path)?;
         }
-
-        let _ = Command::new("systemctl")
-            .args(["--user", "daemon-reload"])
-            .status();
-
         Ok(())
     }
 
     fn is_autostart_enabled(&self) -> Result<bool, PlatformError> {
-        let output = Command::new("systemctl")
-            .args(["--user", "is-enabled", "clipd.service"])
-            .output()
-            .map_err(|e| PlatformError::Service(format!("systemctl: {}", e)))?;
-
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        Ok(stdout == "enabled")
+        let user = Self::user_entry();
+        if user.exists() {
+            return Ok(!Self::is_hidden(&user));
+        }
+        let system = Self::system_entry();
+        Ok(system.exists() && !Self::is_hidden(&system))
     }
 }

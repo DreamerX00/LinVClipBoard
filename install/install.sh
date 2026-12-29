@@ -58,8 +58,8 @@ Type=simple
 ExecStart=${INSTALL_DIR}/clipd
 Restart=on-failure
 RestartSec=3
-MemoryMax=50M
-CPUQuota=5%
+MemoryMax=512M
+CPUQuota=50%
 Environment=RUST_LOG=info
 
 [Install]

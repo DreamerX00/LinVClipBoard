@@ -1,6 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "../i18n/index.jsx";
+import { useGridNav } from "../hooks/useGridNav.js";
+import { EmptyState } from "./ListState.jsx";
+import Icon from "./Icon.jsx";
 
 const PER_PAGE = 24;
 const DEBOUNCE_MS = 300;
@@ -49,10 +52,11 @@ function GifImage({ src, alt }) {
 function GifError({ error, title, onRetry, t }) {
     return (
         <div className="gif-error" role="alert">
-            <p className="gif-error-text">⚠️ {title || error.message}</p>
+            <Icon name="alert" className="gif-error-icon" />
+            <p className="gif-error-text">{title || error.message}</p>
             {title && <p className="gif-error-detail">{error.message}</p>}
             {error.retryable && onRetry && (
-                <button type="button" className="gif-retry-btn" onClick={onRetry}>
+                <button type="button" className="btn btn-sm" onClick={onRetry}>
                     {t("gif.retry")}
                 </button>
             )}
@@ -60,7 +64,7 @@ function GifError({ error, title, onRetry, t }) {
     );
 }
 
-function GifPicker({ searchQuery, onToast }) {
+function GifPicker({ searchQuery, onToast, keysRef }) {
     const { t } = useTranslation();
     const [gifs, setGifs] = useState([]);
     const [categories, setCategories] = useState([]);
@@ -89,6 +93,13 @@ function GifPicker({ searchQuery, onToast }) {
     }, []);
 
     const showCategories = !searchQuery && !activeCategory;
+
+    // Arrow keys / Enter over category tiles and results (focus stays in search).
+    useGridNav({
+        containerRef: scrollRef,
+        keysRef,
+        resetKey: `${searchQuery || ""}|${activeCategory || ""}|${categories.length}|${gifs.length > 0}`,
+    });
 
     // ── Categories ──
     const loadCategories = useCallback(async () => {
@@ -205,9 +216,9 @@ function GifPicker({ searchQuery, onToast }) {
                     slug: gif.slug || gif.id,
                     query: searchQuery || activeCategory || "",
                 }).catch(() => {});
-                if (onToast) onToast("📋 " + t("gif.copied"));
+                if (onToast) onToast(t("gif.copied"), "success");
             } catch (_) {
-                if (onToast) onToast("❌ " + t("clipboard.copy_failed"));
+                if (onToast) onToast(t("clipboard.copy_failed"), "error");
             }
         },
         [t, onToast, searchQuery, activeCategory]
@@ -242,7 +253,10 @@ function GifPicker({ searchQuery, onToast }) {
                 <div className="gif-categories-grid">
                     {categories.map((cat) => (
                         <button
+                            type="button"
                             key={cat.query}
+                            data-cell
+                            tabIndex={-1}
                             className="gif-category-tile"
                             onClick={() => handleCategoryClick(cat.query)}
                             aria-label={cat.category}
@@ -256,10 +270,10 @@ function GifPicker({ searchQuery, onToast }) {
         } else if (categoriesLoading) {
             body = <div className="gif-loading"><span className="gif-spinner" /></div>;
         } else {
-            body = <div className="picker-empty"><p>{t("gif.no_results")}</p></div>;
+            body = <EmptyState icon="film" title={t("gif.no_results")} />;
         }
         return (
-            <div className="picker-scroll" ref={scrollRef}>
+            <div className="picker-scroll scroll-area" ref={scrollRef}>
                 {body}
                 <div className="gif-powered-by">Powered by KLIPY</div>
             </div>
@@ -268,10 +282,12 @@ function GifPicker({ searchQuery, onToast }) {
 
     // ── Search / Category results view ──
     return (
-        <div className="picker-scroll" ref={scrollRef}>
+        <div className="picker-scroll scroll-area" ref={scrollRef}>
             {activeCategory && (
                 <div className="gif-results-header">
-                    <button className="gif-back-btn" onClick={handleBack} aria-label="Back">←</button>
+                    <button type="button" className="icon-btn" onClick={handleBack} aria-label={t("gif.back")} title={t("gif.back")}>
+                        <Icon name="arrowLeft" />
+                    </button>
                     <span className="gif-results-title">{activeCategory}</span>
                 </div>
             )}
@@ -281,7 +297,10 @@ function GifPicker({ searchQuery, onToast }) {
             <div className="gif-grid">
                 {gifs.map((gif) => (
                     <button
+                        type="button"
                         key={gif.id}
+                        data-cell
+                        tabIndex={-1}
                         className="gif-cell"
                         onClick={() => handleCopyGif(gif)}
                         title={gif.title || t("gif.copy_hint")}
@@ -297,7 +316,7 @@ function GifPicker({ searchQuery, onToast }) {
             {loading && <div className="gif-loading"><span className="gif-spinner" /></div>}
 
             {!loading && gifs.length === 0 && !error && (
-                <div className="picker-empty"><p>{t("gif.no_results")}</p></div>
+                <EmptyState icon="film" title={t("gif.no_results")} />
             )}
 
             {gifs.length > 0 && <div className="gif-powered-by">Powered by KLIPY</div>}

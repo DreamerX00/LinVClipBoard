@@ -52,9 +52,10 @@ Built in **Rust + Tauri v2**. Runs as a systemd user service. No Electron. No bl
 | 🔄 **Auto Updates** | Weekly update check with desktop notification. Manual check in Settings |
 | 🖱️ **Draggable Window** | Grab the title bar and move the overlay anywhere |
 | 🔍 **Zoom** | Scale the entire UI from 50% to 200% |
-| ⌨️ **Keyboard-first** | Arrow keys, Enter to paste, Escape to dismiss, Ctrl+/−/0 for zoom |
+| ⌨️ **Keyboard-first** | Global shortcut (`Win+V` on Windows, `Ctrl+/` on Linux, configurable), type to search, arrows + Enter to paste, Escape to dismiss |
+| 🪟 **Windows** | Replaces the built-in `Win+V` panel, pastes straight into the app you were in, captures screenshots, HTML and copied files |
 | 🔒 **Secure** | Incognito mode, app blacklist, auto-expiry, memory limits |
-| 🖥️ **X11 + Wayland** | Native clipboard access via arboard — no hacks |
+| 🖥️ **X11 + Wayland** | Native clipboard access via arboard; on GNOME the shortcut is registered as a desktop keybinding, so it works on Wayland too |
 
 ---
 
@@ -120,7 +121,18 @@ cd linvclipboard-3.3.2-linux-x86_64
 Download `LinVClipBoard_3.3.2_x64-setup.exe` (and `SHA256SUMS` to verify it)
 from [Releases](https://github.com/DreamerX00/LinVClipBoard/releases/latest)
 and run it. It installs for the current user (no admin rights needed), bundles
-the `clipd` daemon and offers to start it at login.
+the `clipd` daemon and offers to start LinVClipBoard when you sign in.
+
+Press **`Win+V`** to open the clipboard history. LinVClipBoard takes the
+shortcut over from the built-in Windows clipboard panel while it is running
+(nothing in Windows is changed, and quitting LinVClipBoard gives `Win+V`
+back). Pick an item with the arrow keys and `Enter`, or click it, and it is
+pasted into the window you were typing in. The shortcut can be changed under
+**Settings → Keyboard**.
+
+> `Win+V` cannot be intercepted while a window running **as administrator**
+> has focus — Windows does not let a normal program see those key presses,
+> so the built-in panel opens there instead.
 
 ```powershell
 # Optional: verify the download before running it
@@ -188,15 +200,37 @@ sudo dpkg -i target/debian/linvclipboard_*_amd64.deb
 
 ### Overlay UI
 
-Press **`Ctrl+/`** (or your custom shortcut) to summon the overlay.
+Press **`Ctrl+/`** on Linux or **`Win+V`** on Windows (or your own shortcut,
+set under **Settings → Keyboard**) to summon the overlay.
 
 | Key | Action |
 |:----|:-------|
+| *type anything* | Search |
 | `↑` `↓` | Navigate items |
-| `Enter` | Copy selected item to clipboard |
+| `Enter` | Paste the selected item into the app you came from |
 | `Delete` | Remove selected item |
 | `Escape` | Dismiss overlay |
 | `Ctrl` + `+` / `-` / `0` | Zoom in / out / reset |
+
+Clicking outside the overlay closes it, like a popup (switch this off with
+`hide_on_blur = false`).
+
+**How the shortcut is registered**
+
+| Where | How |
+|:------|:----|
+| Windows | Keyboard hook for `Win+…` combinations, a normal global hotkey for the rest |
+| GNOME (X11 and Wayland) | A GNOME custom keybinding that runs `linvclip-ui --toggle`, created and updated by the app. Choosing `Super+V` moves GNOME's notification-list shortcut to `Super+M` only |
+| Other X11 desktops | A normal global hotkey |
+| Other Wayland compositors (KDE, Sway, Hyprland, …) | Applications cannot grab keys there: bind `linvclip-ui --toggle` to a key in your compositor's settings |
+
+**Pasting on Linux.** Sending the paste keystroke needs a helper:
+`xdotool` on X11, `wtype` on wlroots compositors, or `ydotool` anywhere. GNOME
+and KDE on Wayland offer no way to inject keys, so there the item is copied
+and you press `Ctrl+V` yourself.
+
+`linvclip-ui` is single-instance and scriptable: `--toggle`, `--show`,
+`--hide`, `--hidden` (start in the tray), `--quit`.
 
 **Tabs:** Clipboard • Emojis • Symbols • GIFs
 
@@ -249,6 +283,9 @@ theme = "auto"                    # auto | dark | light
 language = "en"                   # en | pt | ja | hi
 zoom = 100                        # 50–200
 window_position = "mouse"         # mouse | fixed
+shortcut = "Ctrl+/"               # "Super+V" on Windows; e.g. "Ctrl+Shift+V", "Alt+Space"
+hide_on_blur = true               # close the overlay when it loses focus
+auto_paste = true                 # paste into the previous app after picking an item
 
 [gif]                             # optional — defaults come from gif-provider.json
 # api_key = "your-own-klipy-key"  # use your own KLIPY app key

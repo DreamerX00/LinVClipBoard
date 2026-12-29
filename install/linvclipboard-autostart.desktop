@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=LinVClipBoard
 Comment=Clipboard Manager for Linux
-Exec=linvclip-ui
+Exec=linvclip-ui --hidden
 Icon=linvclipboard
 Type=Application
 StartupNotify=false

@@ -30,8 +30,11 @@ const DEFAULT_BINDINGS = {
     tab_symbols: "3",
     tab_gifs: "4",
     tab_snippets: "5",
+    tab_colors: "6",
     // Cheat sheet
-    show_cheatsheet: "Ctrl+/",
+    // Not Ctrl+/: that is the default *global* shortcut on Linux, so the
+    // desktop would close the overlay before this binding ever saw the key.
+    show_cheatsheet: "F1",
 };
 
 /** Vim-mode additional/override bindings (active only when vimMode is on). */
@@ -57,9 +60,40 @@ const VIM_MODE_STORAGE_KEY = "linvclip_vim_mode";
 const KeybindingContext = createContext(null);
 
 /**
+ * Defaults that earlier versions wrote to storage for every user (they
+ * persisted the whole map, not just the changes). A stored value equal to
+ * one of these was never a choice, so it follows the current default.
+ */
+const RETIRED_DEFAULTS = {
+    show_cheatsheet: "Ctrl+/",
+};
+
+/** The entries of `bindings` that differ from the defaults. */
+export function customBindings(bindings) {
+    const custom = {};
+    for (const [action, combo] of Object.entries(bindings)) {
+        if (combo !== DEFAULT_BINDINGS[action]) custom[action] = combo;
+    }
+    return custom;
+}
+
+/** Defaults overlaid with the user's stored customisations. */
+export function loadBindings() {
+    try {
+        const stored = JSON.parse(localStorage.getItem(KEYBINDING_STORAGE_KEY) || "{}");
+        for (const [action, retired] of Object.entries(RETIRED_DEFAULTS)) {
+            if (stored[action] === retired) delete stored[action];
+        }
+        return { ...DEFAULT_BINDINGS, ...stored };
+    } catch {
+        return { ...DEFAULT_BINDINGS };
+    }
+}
+
+/**
  * Parse a key event into a combo string like "Ctrl+Shift+k".
  */
-function eventToCombo(e) {
+export function eventToCombo(e) {
     const parts = [];
     if (e.ctrlKey || e.metaKey) parts.push("Ctrl");
     if (e.altKey) parts.push("Alt");
@@ -71,22 +105,113 @@ function eventToCombo(e) {
     return parts.join("+");
 }
 
+const TAB_ACTIONS = ["tab_clipboard", "tab_emojis", "tab_symbols", "tab_gifs", "tab_snippets", "tab_colors"];
+
+/** Keys that edit or move within the text of a non-empty search box. */
+const TEXT_FIELD_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End", "Delete"]);
+
+/** Ctrl-combos that belong to the text field when it has content. */
+const NATIVE_EDIT_KEYS = new Set(["a", "c", "v", "x", "z", "y", "arrowleft", "arrowright", "backspace", "delete"]);
+
+/** A binding made of one printable character ("p", "c", "/", "1"). */
+const isSingleChar = (combo) => typeof combo === "string" && combo.length === 1;
+
+/** Where keyboard focus currently is, as far as key routing is concerned. */
+function focusKind(el) {
+    if (!el || el === document.body) return "none";
+    if (el.classList?.contains("search-input")) return "search";
+    const tag = el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable) return "input";
+    if (tag === "BUTTON" || tag === "A" || tag === "SUMMARY") return "control";
+    return "none";
+}
+
+function findAction(e, table, accept = () => true) {
+    const combo = eventToCombo(e);
+    for (const [action, bound] of Object.entries(table)) {
+        if (bound === combo && accept(bound)) return action;
+    }
+    return null;
+}
+
 /**
- * Check if a key event matches a binding combo string.
+ * Map a keydown event to an action. Pure apart from reading
+ * `document.activeElement` and the two-key vim state in `lastKeyRef`.
+ *
+ * Routing rules:
+ *  - Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+1..6 switch tabs from anywhere.
+ *  - In another text field (snippet editor, tag input…) only Escape is ours.
+ *  - In the search box, typing always types. Single-character bindings never
+ *    fire; arrows, Page keys and Enter still drive the list. Left/Right/
+ *    Home/End/Delete stay with the text while there is text to edit.
+ *  - Elsewhere every binding applies, and any other printable character is
+ *    redirected into the search box.
+ *
+ * @returns {{ action: string, preventDefault: boolean } | null}
  */
-function matchesCombo(e, combo) {
-    if (!combo) return false;
-    return eventToCombo(e) === combo;
+export function resolveKeyEvent(e, { bindings, vimMode = false, lastKeyRef = { current: { key: "", time: 0 } } }) {
+    const key = e.key;
+    if (!key || e.isComposing) return null;
+    const mod = e.ctrlKey || e.metaKey;
+    const el = document.activeElement;
+    const kind = focusKind(el);
+    const hit = (action) => ({ action, preventDefault: true });
+
+    if (e.ctrlKey && key === "Tab") return hit(e.shiftKey ? "tab_prev" : "tab_next");
+    if (mod && !e.altKey && !e.shiftKey && /^[1-6]$/.test(key)) return hit(TAB_ACTIONS[Number(key) - 1]);
+    if (mod && !e.altKey) {
+        if (key === "+" || key === "=") return hit("zoom_in");
+        if (key === "-") return hit("zoom_out");
+        if (key === "0") return hit("zoom_reset");
+    }
+
+    if (kind === "input") {
+        return key === "Escape" ? hit("blur_input") : null;
+    }
+
+    const printable = key.length === 1 && !mod && !e.altKey;
+
+    if (kind === "search") {
+        if (key === "Escape") return hit(vimMode ? "exit_search" : "close_window");
+        if (printable || key === "Backspace") return null;
+        const hasText = Boolean(el.value);
+        if (hasText && !mod && TEXT_FIELD_KEYS.has(key)) return null;
+        if (hasText && mod && NATIVE_EDIT_KEYS.has(key.toLowerCase())) return null;
+        const action = findAction(e, bindings, (bound) => !isSingleChar(bound));
+        return action ? hit(action) : null;
+    }
+
+    // A focused button or link keeps its own activation keys.
+    if (kind === "control" && (key === "Enter" || key === " ")) return null;
+
+    if (vimMode) {
+        const now = Date.now();
+        const last = lastKeyRef.current;
+        if (printable && (key === "g" || key === "d")) {
+            if (last.key === key && now - last.time < 500) {
+                lastKeyRef.current = { key: "", time: 0 };
+                return hit(key === "g" ? "select_first" : "delete_selected");
+            }
+            // First press of a two-key command: wait for the second.
+            lastKeyRef.current = { key, time: now };
+            return { action: "noop", preventDefault: true };
+        }
+        lastKeyRef.current = { key, time: now };
+        const vimAction = findAction(e, VIM_BINDINGS);
+        if (vimAction) return hit(vimAction);
+    }
+
+    const action = findAction(e, bindings);
+    if (action) return hit(action);
+
+    // Start typing anywhere → it lands in the search box.
+    if (printable && key !== " " && !vimMode) return { action: "type_to_search", preventDefault: false };
+
+    return null;
 }
 
 export function KeybindingProvider({ children }) {
-    const [bindings, setBindings] = useState(() => {
-        try {
-            const stored = localStorage.getItem(KEYBINDING_STORAGE_KEY);
-            if (stored) return { ...DEFAULT_BINDINGS, ...JSON.parse(stored) };
-        } catch {}
-        return { ...DEFAULT_BINDINGS };
-    });
+    const [bindings, setBindings] = useState(loadBindings);
 
     const [vimMode, setVimMode] = useState(() => {
         return localStorage.getItem(VIM_MODE_STORAGE_KEY) === "true";
@@ -98,16 +223,17 @@ export function KeybindingProvider({ children }) {
     // For multi-key combos like "gg" and "dd"
     const lastKeyRef = useRef({ key: "", time: 0 });
 
-    // Persist bindings
+    // Persist only what differs from the defaults, so a default that
+    // changes in a later version reaches everyone who never customised it.
     useEffect(() => {
-        localStorage.setItem(KEYBINDING_STORAGE_KEY, JSON.stringify(bindings));
+        localStorage.setItem(KEYBINDING_STORAGE_KEY, JSON.stringify(customBindings(bindings)));
     }, [bindings]);
 
     useEffect(() => {
         localStorage.setItem(VIM_MODE_STORAGE_KEY, String(vimMode));
     }, [vimMode]);
 
-    // Track whether search is focused for vim mode
+    // Track whether search is focused (vim "insert" state)
     const handleSearchFocus = useCallback(() => setVimState("insert"), []);
     const handleSearchBlur = useCallback(() => setVimState("normal"), []);
 
@@ -152,79 +278,10 @@ export function KeybindingProvider({ children }) {
         [bindings]
     );
 
-    /**
-     * Resolve a keyboard event to an action name, handling multi-key combos.
-     * Returns { action, preventDefault } or null.
-     */
+    /** Resolve a keyboard event to `{ action, preventDefault }` or null. */
     const resolveAction = useCallback(
-        (e) => {
-            const isInput = document.activeElement?.tagName === "INPUT" ||
-                            document.activeElement?.tagName === "TEXTAREA";
-
-            // In vim mode + insert state, only Escape works
-            if (vimMode && vimState === "insert") {
-                if (e.key === "Escape") return { action: "exit_search", preventDefault: true };
-                return null;
-            }
-
-            // If focused on input (non-vim), let Ctrl shortcuts through, only block single keys
-            if (isInput && !vimMode) {
-                if (e.key === "Escape") return { action: "close_window", preventDefault: true };
-                if ((e.ctrlKey || e.metaKey) && e.key === "a") return null; // let native select-all work in input
-                if ((e.ctrlKey || e.metaKey) && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "0")) {
-                    return null; // let zoom through
-                }
-                if (e.ctrlKey || e.metaKey) {
-                    // Match against effective bindings for Ctrl combos (e.g., Ctrl+L, Ctrl+/)
-                    for (const [action, bound] of Object.entries(bindings)) {
-                        if (matchesCombo(e, bound)) return { action, preventDefault: true };
-                    }
-                }
-                return null;
-            }
-
-            const now = Date.now();
-
-            // Check multi-key vim combos: gg, dd
-            if (vimMode) {
-                const last = lastKeyRef.current;
-                if (e.key === "g" && last.key === "g" && now - last.time < 500) {
-                    lastKeyRef.current = { key: "", time: 0 };
-                    return { action: "select_first", preventDefault: true };
-                }
-                if (e.key === "d" && last.key === "d" && now - last.time < 500) {
-                    lastKeyRef.current = { key: "", time: 0 };
-                    return { action: "delete_selected", preventDefault: true };
-                }
-                lastKeyRef.current = { key: e.key, time: now };
-
-                // Single "g" or "d" — wait for second press, don't act yet
-                if (e.key === "g" || e.key === "d") return null;
-            }
-
-            // Match against all effective bindings
-            const effectiveBindings = vimMode
-                ? { ...bindings, ...VIM_BINDINGS }
-                : bindings;
-
-            for (const [action, bound] of Object.entries(effectiveBindings)) {
-                if (matchesCombo(e, bound)) {
-                    // Skip tab keys and single-char keys if input is focused
-                    if (isInput && bound.length === 1) continue;
-                    return { action, preventDefault: true };
-                }
-            }
-
-            // Zoom shortcuts (always available)
-            if (e.ctrlKey || e.metaKey) {
-                if (e.key === "+" || e.key === "=") return { action: "zoom_in", preventDefault: true };
-                if (e.key === "-") return { action: "zoom_out", preventDefault: true };
-                if (e.key === "0") return { action: "zoom_reset", preventDefault: true };
-            }
-
-            return null;
-        },
-        [bindings, vimMode, vimState]
+        (e) => resolveKeyEvent(e, { bindings, vimMode, lastKeyRef }),
+        [bindings, vimMode]
     );
 
     return (
@@ -287,5 +344,6 @@ export const KEYBINDING_ACTIONS = {
         { action: "tab_symbols", label: "keybind.tab_symbols" },
         { action: "tab_gifs", label: "keybind.tab_gifs" },
         { action: "tab_snippets", label: "keybind.tab_snippets" },
+        { action: "tab_colors", label: "keybind.tab_colors" },
     ],
 };
