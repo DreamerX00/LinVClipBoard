@@ -64,7 +64,7 @@ function installBackend(overrides = {}) {
                     backend.daemonRunning = true;
                     return Promise.resolve({ running: true, message: null });
                 case "get_config":
-                    return Promise.resolve(structuredClone(CONFIG));
+                    return Promise.resolve(structuredClone(backend.config ?? CONFIG));
                 case "finish_paste":
                     return Promise.resolve(backend.finishPaste);
                 case "type_text":
@@ -343,6 +343,22 @@ describe("App – overlay lifecycle", () => {
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
+    it("keeps the window draggable while the full-window settings panel is open", async () => {
+        await renderLoaded();
+        fireEvent.click(screen.getByRole("button", { name: en.settings.title }));
+        const dialog = await screen.findByRole("dialog");
+        const title = within(dialog).getByRole("heading", { name: en.settings.title });
+        expect(title).toHaveAttribute("data-tauri-drag-region");
+        expect(title.closest(".modal-header")).toHaveAttribute("data-tauri-drag-region");
+
+        // Pressing the header tells the backend a move starts (Wayland focus).
+        fireEvent.mouseDown(title, { button: 0 });
+        expect(calls("overlay_drag_started")).toHaveLength(1);
+        // Controls inside the header do not start a move.
+        fireEvent.mouseDown(within(dialog).getByRole("button", { name: en.update.close }), { button: 0 });
+        expect(calls("overlay_drag_started")).toHaveLength(1);
+    });
+
     it("uses ConfirmDialog (not window.confirm) before clearing history", async () => {
         await renderLoaded();
         fireEvent.click(screen.getByRole("button", { name: en.header.clear_all }));
@@ -368,6 +384,12 @@ describe("App – settings are one source of truth", () => {
         expect(saved.ui.window_width).toBe(420);
         expect(saved.future_field).toEqual({ keep: true });
         expect(saved.storage).toEqual(CONFIG.storage);
+    });
+
+    it("keeps the root font size on whole pixels at any zoom (no subpixel blur)", async () => {
+        installBackend({ config: { ...CONFIG, ui: { ...CONFIG.ui, zoom: 120 } } });
+        await renderLoaded();
+        await waitFor(() => expect(document.documentElement.style.fontSize).toBe("19px"));
     });
 
     it("exposes the hide_on_blur and auto_paste toggles", async () => {

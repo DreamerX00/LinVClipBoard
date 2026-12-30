@@ -51,6 +51,11 @@ pub struct OverlayState {
     /// The window that had focus before the overlay opened.
     #[cfg(windows)]
     previous: Mutex<Option<platform::windows::focus::WindowHandle>>,
+    /// The overlay was opened over the taskbar or a shell pop-up (Start,
+    /// Search…). That pop-up closes when the overlay takes over, so there is
+    /// nothing to paste back into: picks are only copied.
+    #[cfg(windows)]
+    opened_over_shell: AtomicBool,
 }
 
 impl OverlayState {
@@ -63,7 +68,15 @@ impl OverlayState {
             ui: Mutex::new(ui),
             #[cfg(windows)]
             previous: Mutex::new(None),
+            #[cfg(windows)]
+            opened_over_shell: AtomicBool::new(false),
         }
+    }
+
+    /// Restart the grace period in which a focus loss does not close the
+    /// overlay (it is still settling into the foreground).
+    fn mark_shown(&self) {
+        *self.shown_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     }
 
     pub fn ui(&self) -> UiConfig {
@@ -143,13 +156,25 @@ pub fn show(app: &AppHandle) {
             .map(|h| focus::WindowHandle::from_raw(h.0 as isize));
         let current = focus::foreground_window();
         if current.is_some() && current != ours {
-            *st.previous.lock().unwrap_or_else(|e| e.into_inner()) = current;
+            let over_shell = current.is_some_and(focus::is_shell_surface);
+            trace(|| format!("opened over the shell: {over_shell}"));
+            st.opened_over_shell.store(over_shell, Ordering::SeqCst);
+            // A shell pop-up closes once the overlay is in front; giving it
+            // focus back later would reopen nothing.
+            *st.previous.lock().unwrap_or_else(|e| e.into_inner()) =
+                if over_shell { None } else { current };
         }
     }
 
     position_window(&win, &st.ui());
+    // Re-assert on every show: a window raised "always on top" after ours
+    // would otherwise stay above the overlay.
+    let _ = win.set_always_on_top(true);
     let _ = win.show();
     let _ = win.unminimize();
+    #[cfg(windows)]
+    raise_windows(app, &win);
+    #[cfg(not(windows))]
     let _ = win.set_focus();
     // On GTK the focus request is dropped while the window is not mapped
     // yet, and mapping happens on the next main-loop turn — ask again once
@@ -164,8 +189,160 @@ pub fn show(app: &AppHandle) {
             }
         });
     }
-    *st.shown_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    #[cfg(target_os = "linux")]
+    leave_gnome_overview(app, &win);
+    st.mark_shown();
     let _ = app.emit("overlay-shown", ());
+}
+
+/// Bring the overlay to the very front on Windows.
+///
+/// Start, Search and the other shell pop-ups sit in a z-order band above
+/// every application window — no "always on top" flag gets the overlay
+/// over them, which is why it used to open behind the taskbar search panel
+/// where it could not be clicked. Taking the foreground makes such a pop-up
+/// close itself; if it does not, it is closed with Escape once the user has
+/// let go of the Windows key.
+#[cfg(windows)]
+fn raise_windows(app: &AppHandle, win: &WebviewWindow) {
+    use platform::windows::focus;
+    let Ok(hwnd) = win.hwnd() else {
+        let _ = win.set_focus();
+        return;
+    };
+    let handle = focus::WindowHandle::from_raw(hwnd.0 as isize);
+    // Queued behind `show` on the UI thread, which owns the window.
+    let _ = win.run_on_main_thread(move || {
+        let raised = focus::bring_to_front(handle);
+        trace(|| format!("brought to front: {raised}"));
+    });
+
+    let app = app.clone();
+    let win = win.clone();
+    tauri::async_runtime::spawn(async move {
+        // Escape while Win is held would be Win+Esc, a different shortcut.
+        for _ in 0..40 {
+            if !focus::win_key_down() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        if !win.is_visible().unwrap_or(false) || !focus::dismiss_shell_popup() {
+            return;
+        }
+        trace(|| "closed a shell pop-up that stayed above the overlay".to_string());
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        state(&app).mark_shown();
+        let _ = win.run_on_main_thread(move || {
+            focus::bring_to_front(handle);
+        });
+    });
+}
+
+/// GNOME's Activities overview (the window/workspace canvas and its search)
+/// is drawn by the shell above every window, so an overlay opened while it
+/// is up maps behind it and cannot be used. Close the overview, like the
+/// shell does itself when a window is activated from it, then take focus.
+#[cfg(target_os = "linux")]
+fn leave_gnome_overview(app: &AppHandle, win: &WebviewWindow) {
+    if !crate::shortcut::gnome::is_gnome() {
+        return;
+    }
+    let app = app.clone();
+    let win = win.clone();
+    tauri::async_runtime::spawn(async move {
+        if !gnome_overview::close().await {
+            return;
+        }
+        trace(|| "closed the GNOME overview".to_string());
+        // Let the closing animation finish; the focus shuffle it causes must
+        // not count as the user leaving the overlay.
+        state(&app).mark_shown();
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if win.is_visible().unwrap_or(false) {
+            state(&app).mark_shown();
+            let _ = win.set_focus();
+        }
+    });
+}
+
+/// The `OverviewActive` property of GNOME Shell, through the `gdbus` tool
+/// (part of GLib, so present wherever GNOME is).
+#[cfg(target_os = "linux")]
+mod gnome_overview {
+    use std::time::Duration;
+
+    const PROPERTY: [&str; 10] = [
+        "call",
+        "--session",
+        "--dest",
+        "org.gnome.Shell",
+        "--object-path",
+        "/org/gnome/Shell",
+        "--method",
+        "",
+        "org.gnome.Shell",
+        "OverviewActive",
+    ];
+
+    async fn gdbus(method: &str, value: Option<&str>) -> Option<String> {
+        let mut args = PROPERTY.to_vec();
+        args[7] = method;
+        args.extend(value);
+        let run = tokio::process::Command::new("gdbus")
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        match tokio::time::timeout(Duration::from_millis(800), run).await {
+            Ok(Ok(out)) if out.status.success() => {
+                Some(String::from_utf8_lossy(&out.stdout).into_owned())
+            }
+            _ => None,
+        }
+    }
+
+    /// `gdbus` prints the property as `(<true>,)`.
+    pub(super) fn is_active(output: &str) -> bool {
+        output.contains("<true>")
+    }
+
+    /// Close the overview if it is open. Returns true when it was open.
+    pub(super) async fn close() -> bool {
+        let open = gdbus("org.freedesktop.DBus.Properties.Get", None)
+            .await
+            .is_some_and(|out| is_active(&out));
+        open && gdbus("org.freedesktop.DBus.Properties.Set", Some("<false>"))
+            .await
+            .is_some()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn parses_gdbus_output() {
+            assert!(super::is_active("(<true>,)\n"));
+            assert!(!super::is_active("(<false>,)\n"));
+            assert!(!super::is_active(""));
+        }
+    }
+}
+
+/// Whether a pick can be pasted (or typed) into the window the overlay was
+/// opened from. False on Windows when that was a shell pop-up, which is
+/// gone by now — the keystroke would land in whatever window is behind.
+pub fn has_paste_target(app: &AppHandle) -> bool {
+    #[cfg(windows)]
+    {
+        !state(app).opened_over_shell.load(Ordering::SeqCst)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        true
+    }
 }
 
 /// Hide the overlay. With `restore_focus` the previously focused window gets
@@ -274,7 +451,7 @@ pub fn on_focus(app: &AppHandle) {
 /// into the app the user came from. Returns `"pasted"` when the paste
 /// keystroke was sent, `"copied"` when the item is only on the clipboard.
 pub async fn finish_paste(app: &AppHandle) -> &'static str {
-    let auto_paste = state(app).ui().auto_paste;
+    let auto_paste = state(app).ui().auto_paste && has_paste_target(app);
     hide(app, true);
     if !auto_paste {
         return "copied";

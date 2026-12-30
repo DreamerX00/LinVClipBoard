@@ -42,8 +42,8 @@ function SnippetVarDialog({ snippet, onSubmit, onCancel }) {
 
     return (
         <Modal className="var-dialog" label={t("snippets.fill_variables")} onClose={onCancel}>
-            <div className="modal-header">
-                <h2 className="modal-title">{t("snippets.fill_variables")}</h2>
+            <div className="modal-header" data-tauri-drag-region>
+                <h2 className="modal-title" data-tauri-drag-region>{t("snippets.fill_variables")}</h2>
             </div>
             <form
                 className="var-dialog-body scroll-area"

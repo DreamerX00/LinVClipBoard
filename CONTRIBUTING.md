@@ -172,6 +172,13 @@ target is Windows. Keep it that way — `tauri-build` validates
 `bundle.resources` at compile time, so listing `.exe` files in the base config
 breaks every Linux job with "resource path doesn't exist".
 
+The main window entry (`app.windows[0]`) is repeated in
+`tauri.windows.conf.json`, because the merge replaces arrays instead of merging
+them. On Windows the window is opaque (`transparent: false`, `shadow: true`):
+with a transparent WebView2, Chromium cannot render ClearType text and the UI
+looks blurry, while the system draws the rounded corners and shadow itself.
+When you change a window setting, change it in both files.
+
 ## Running a development copy next to an installed one
 
 Set `LINVCLIP_INSTANCE` to any short name and the daemon, CLI and UI use

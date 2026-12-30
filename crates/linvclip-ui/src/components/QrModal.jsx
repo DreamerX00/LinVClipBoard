@@ -41,9 +41,9 @@ function QrModal({ text, onClose, onToast }) {
 
     return (
         <Modal className="qr-modal" label={t("context.qr_code")} onClose={onClose}>
-            <div className="modal-header">
+            <div className="modal-header" data-tauri-drag-region>
                 <Icon name="qr" />
-                <h2 className="modal-title">{t("context.qr_code")}</h2>
+                <h2 className="modal-title" data-tauri-drag-region>{t("context.qr_code")}</h2>
                 <button type="button" className="icon-btn" onClick={onClose} aria-label={t("update.close")}>
                     <Icon name="x" />
                 </button>

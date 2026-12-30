@@ -891,9 +891,9 @@ function SettingsPanel({ onClose }) {
             // Escape belongs to the recorder / keybinding editor while they capture keys.
             closeOnEscape={!recordingShortcut && !editingAction}
         >
-            <div className="modal-header">
+            <div className="modal-header" data-tauri-drag-region>
                 <Icon name="settings" />
-                <h2 id="settings-title" className="modal-title">{t("settings.title")}</h2>
+                <h2 id="settings-title" className="modal-title" data-tauri-drag-region>{t("settings.title")}</h2>
                 <button type="button" className="icon-btn" onClick={handleClose} aria-label={t("update.close")} title={t("update.close")}>
                     <Icon name="x" />
                 </button>

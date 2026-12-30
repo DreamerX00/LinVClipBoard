@@ -30,7 +30,7 @@ impl WindowsInputSimulator {
     }
 }
 
-fn key_event(vk: u16, scan: u16, flags: u32) -> INPUT {
+pub(crate) fn key_event(vk: u16, scan: u16, flags: u32) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {

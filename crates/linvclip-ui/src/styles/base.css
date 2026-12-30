@@ -70,8 +70,10 @@ body {
     font-size: var(--text-md);
     line-height: 1.4;
     color: var(--text-primary);
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
+    /* No -webkit-font-smoothing: "antialiased" forces grayscale text and
+       throws away the subpixel (ClearType / rgba) rendering the desktop is
+       configured for, which made the UI look softer than every other app. */
+    text-rendering: optimizeLegibility;
     user-select: none;
     -webkit-user-select: none;
     cursor: default;
@@ -175,6 +177,14 @@ a {
     /* Lets tabs and footer adapt to the window width in em, i.e. zoom-aware. */
     container-type: inline-size;
     container-name: app;
+}
+
+/* Windows draws the window opaque (see tauri.windows.conf.json) so text gets
+   ClearType; the corners and the 1px frame come from the system (rounded on
+   Windows 11), so the shell must not draw its own. */
+html[data-platform="windows"] .app {
+    border: none;
+    border-radius: 0;
 }
 
 .app-header,

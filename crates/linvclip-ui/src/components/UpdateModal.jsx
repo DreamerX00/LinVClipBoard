@@ -170,7 +170,7 @@ function UpdateModal({ updateInfo, onClose }) {
                     <>
                         <div className="update-install-header">
                             <Icon name="package" className="update-hero-icon" />
-                            <h2 className="modal-title">{t("update.ready_to_install")}</h2>
+                            <h2 className="modal-title" data-tauri-drag-region>{t("update.ready_to_install")}</h2>
                         </div>
                         <div className="update-install-body">
                             <p className="update-install-file">
@@ -199,7 +199,7 @@ function UpdateModal({ updateInfo, onClose }) {
                     <>
                         <div className="update-install-header">
                             <div className="spinner" />
-                            <h2 className="modal-title">{t("update.installing")}</h2>
+                            <h2 className="modal-title" data-tauri-drag-region>{t("update.installing")}</h2>
                         </div>
                         <div className="update-install-body">
                             <p className="update-install-desc">{t("update.installing_desc")}</p>
@@ -212,7 +212,7 @@ function UpdateModal({ updateInfo, onClose }) {
                     <>
                         <div className="update-install-header">
                             <Icon name="check" className="update-hero-icon update-hero-success" />
-                            <h2 className="modal-title">{t("update.installed")}</h2>
+                            <h2 className="modal-title" data-tauri-drag-region>{t("update.installed")}</h2>
                         </div>
                         <div className="update-install-body">
                             <p className="update-install-desc">{t("update.installed_desc")}</p>
@@ -237,10 +237,10 @@ function UpdateModal({ updateInfo, onClose }) {
             closeOnBackdrop={stage !== "downloading"}
             closeOnEscape={stage !== "downloading"}
         >
-            <div className="modal-header">
+            <div className="modal-header" data-tauri-drag-region>
                 <Icon name="rocket" className="update-hero-icon" />
-                <div className="update-modal-heading">
-                    <h2 className="modal-title">{t("update.title")}</h2>
+                <div className="update-modal-heading" data-tauri-drag-region>
+                    <h2 className="modal-title" data-tauri-drag-region>{t("update.title")}</h2>
                     <span className="update-modal-version">
                         v{updateInfo.current_version} → v{updateInfo.latest_version}
                     </span>

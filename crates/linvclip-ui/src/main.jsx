@@ -12,6 +12,9 @@ import "./styles/list.css";
 import "./styles/pickers.css";
 import "./styles/overlays.css";
 
+// Platform-specific CSS hooks (window chrome differs between Windows and Linux).
+document.documentElement.dataset.platform = /Windows/i.test(navigator.userAgent) ? "windows" : "linux";
+
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <ErrorBoundary>

@@ -123,7 +123,9 @@ function applyAppearance({ theme, accent_color: accent, zoom }) {
     }
 
     const factor = clampZoom(zoom) / 100;
-    root.style.fontSize = `${factor * 16}px`;
+    // Whole pixels: a fractional root size (17.6px at 110 %) puts every
+    // rem-based edge and glyph on a subpixel offset, which renders blurry.
+    root.style.fontSize = `${Math.round(factor * 16)}px`;
     root.style.setProperty("--zoom-factor", String(factor));
 }
 

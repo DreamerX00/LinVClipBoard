@@ -24,7 +24,8 @@
                 "alwaysOnTop": true,
                 "visible": false,
                 "center": true,
-                "skipTaskbar": true
+                "skipTaskbar": true,
+                "visibleOnAllWorkspaces": true
             }
         ],
         "security": {

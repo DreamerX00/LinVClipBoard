@@ -155,6 +155,13 @@ async fn paste_raw_text(text: String) -> Result<String, String> {
 /// only on the clipboard.
 #[tauri::command]
 async fn type_text(text: String, app: tauri::AppHandle) -> Result<String, String> {
+    if !overlay::has_paste_target(&app) {
+        // Opened over a shell pop-up that has closed since: typing would
+        // land in whatever window is behind it.
+        set_clipboard_text(text).await?;
+        overlay::hide(&app, true);
+        return Ok("copied".to_string());
+    }
     overlay::hide(&app, true);
     tokio::time::sleep(std::time::Duration::from_millis(120)).await;
 
@@ -620,7 +627,9 @@ fn thumbnail_png(file: &std::path::Path, max: u32) -> Result<Vec<u8>, String> {
     if image.width() <= max && image.height() <= max {
         return std::fs::read(file).map_err(|e| format!("Read failed: {}", e));
     }
-    let small = image.thumbnail(max, max);
+    // `thumbnail` is a fast box filter that leaves small text in screenshots
+    // smeared; Catmull-Rom keeps edges crisp at a negligible cost here.
+    let small = image.resize(max, max, image::imageops::FilterType::CatmullRom);
     let mut out = Vec::new();
     small
         .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)

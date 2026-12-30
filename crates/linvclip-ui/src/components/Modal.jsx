@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useModalLayer, usePinOverlay } from "../utils/overlayStore.js";
+import { announceDrag } from "../utils/windowDrag.js";
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -10,6 +11,10 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select
  * While mounted it registers as an open layer (the global key handler stands
  * down) and, unless `persistent` is false, asks the backend not to auto-hide
  * the overlay window when it loses focus.
+ *
+ * Dialog headers carry `data-tauri-drag-region`, so the window can be moved
+ * while a dialog (notably the full-window Settings panel) covers the main
+ * header.
  */
 function Modal({
     onClose,
@@ -93,6 +98,7 @@ function Modal({
                 aria-labelledby={labelledBy}
                 aria-describedby={describedBy}
                 tabIndex={-1}
+                onMouseDown={announceDrag}
             >
                 {children}
             </div>

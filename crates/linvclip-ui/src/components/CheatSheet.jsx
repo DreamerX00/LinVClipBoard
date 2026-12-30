@@ -51,9 +51,9 @@ function CheatSheet({ onClose }) {
 
     return (
         <Modal className="cheatsheet" label={t("vim.cheatsheet_title")} onClose={onClose} persistent={false}>
-            <div className="modal-header">
+            <div className="modal-header" data-tauri-drag-region>
                 <Icon name="keyboard" />
-                <h2 className="modal-title">{t("vim.cheatsheet_title")}</h2>
+                <h2 className="modal-title" data-tauri-drag-region>{t("vim.cheatsheet_title")}</h2>
                 {vimMode && <span className="badge badge-accent">VIM</span>}
                 <button type="button" className="icon-btn" onClick={onClose} aria-label={t("update.close")} data-autofocus>
                     <Icon name="x" />

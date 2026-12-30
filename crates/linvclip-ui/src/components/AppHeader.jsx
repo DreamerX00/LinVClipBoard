@@ -1,17 +1,6 @@
-import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "../i18n/index.jsx";
 import Icon from "./Icon.jsx";
-
-/**
- * A press on the title bar starts a window drag (data-tauri-drag-region).
- * On Wayland the compositor takes keyboard focus for the duration of the
- * move; tell the backend so that focus loss does not close the overlay.
- */
-function announceDrag(e) {
-    if (e.button === 0 && e.target.hasAttribute?.("data-tauri-drag-region")) {
-        invoke("overlay_drag_started").catch(() => {});
-    }
-}
+import { announceDrag } from "../utils/windowDrag.js";
 
 function AppHeader({ onOpenSettings, onClearAll, showPreview, onTogglePreview, onClose }) {
     const { t } = useTranslation();
