@@ -4,6 +4,25 @@ All notable changes to this project are documented here. Versions follow
 [SemVer](https://semver.org/); release artifacts are published on the
 [Releases](https://github.com/DreamerX00/LinVClipBoard/releases) page.
 
+## [3.4.1] - 2026-12-30
+
+### ✨ UI Sharpness & Polish
+
+- **Sharper text on Windows and Linux.** Windows now uses an opaque WebView2 window (`transparent: false`, native DWM shadow and rounded corners) so ClearType subpixel rendering works instead of soft greyscale text. Removed `-webkit-font-smoothing: antialiased` on Linux so WebKitGTK honours the desktop's subpixel font setting.
+- **Whole-pixel zoom and crisp HiDPI thumbnails.** Root `font-size` snaps to whole pixels at every zoom level (`Math.round`), image thumbnails request `devicePixelRatio`-scaled dimensions, and downscaling now uses a Catmull-Rom filter instead of a box filter.
+
+### 🪟 Windows
+
+- **Overlay always opens in front — including over the taskbar Search bar.** Re-asserts `HWND_TOPMOST` and takes the foreground via `AttachThreadInput` on every show, detects Windows shell surfaces (`SearchHost.exe`, `StartMenuExperienceHost.exe`, etc.), waits for the Windows key to be released, dismisses stubborn shell pop-ups that remain above `HWND_TOPMOST`, and copies safely instead of sending a stray `Ctrl+V` when opened over a shell pop-up.
+
+### 🐧 Linux
+
+- **Works across workspaces and GNOME Activities overview.** Enabled `visibleOnAllWorkspaces`, re-asserted `alwaysOnTop` on show, and automatically exits GNOME's Activities overview (`OverviewActive` via `gdbus`) when the overlay is summoned from the workspace/window canvas.
+
+### 🐛 Fixed
+
+- **Draggable window while Settings and dialogs are open.** Dialog headers (Settings, Cheat Sheet, QR Code, Snippet Variables, Update Modal) now carry `data-tauri-drag-region` and notify the backend (`overlay_drag_started`) so the window can be moved without closing the dialog first.
+
 ## [3.4.0] - 2026-12-29
 
 ### 🪟 Windows

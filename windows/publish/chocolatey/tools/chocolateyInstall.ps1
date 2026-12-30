@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 $packageName = 'linvclipboard'
-$url = 'https://github.com/DreamerX00/LinVClipBoard/releases/download/v3.4.0/LinVClipBoard_3.4.0_x64-setup.exe'
+$url = 'https://github.com/DreamerX00/LinVClipBoard/releases/download/v3.4.1/LinVClipBoard_3.4.1_x64-setup.exe'
 $checksum = 'SHA256_HASH'
 $checksumType = 'sha256'
 
