@@ -98,6 +98,40 @@
     "theme_system": "System",
     "theme_catppuccin": "Catppuccin",
     "theme_classic": "Classic",
+    "morph": {
+      "title": "Style",
+      "hint": "How surfaces look. Combines with every theme.",
+      "group_glass": "Glass & Light",
+      "group_soft": "Soft & Tactile",
+      "group_clean": "Clean & Minimal",
+      "group_bold": "Bold & Graphic",
+      "group_retro": "Retro & Special",
+      "none": "Classic",
+      "glass": "Glass",
+      "frosted": "Frosted",
+      "liquid_glass": "Liquid Glass",
+      "lens": "Lens",
+      "acrylic": "Acrylic",
+      "mica": "Mica",
+      "aurora": "Aurora",
+      "clay": "Clay",
+      "neu": "Neumorphic",
+      "neu_inset": "Neu Inset",
+      "skeuo": "Skeuomorphic",
+      "metallic": "Metallic",
+      "paper": "Paper",
+      "flat": "Flat",
+      "outline": "Wireframe",
+      "bento": "Bento",
+      "minimal_mono": "Mono",
+      "neo_brutal": "Neo-Brutal",
+      "skew": "Skew",
+      "gradient_mesh": "Mesh Gradient",
+      "holographic": "Holographic",
+      "retro_pixel": "Pixel",
+      "cyber": "Cyber Neon",
+      "y2k_aqua": "Y2K Aqua"
+    },
     "accent_color": "Accent Color",
     "accent_auto": "Auto (theme default)",
     "accent_custom": "Custom color",
@@ -380,7 +414,17 @@
     "need_modifier": "Hold Ctrl, Alt, Shift or Super together with a key.",
     "unsupported_key": "That key can't be used. Try a letter, digit, F-key or Space.",
     "use_preset": "Use {keys}",
-    "use_default": "Reset to default"
+    "use_default": "Reset to default",
+    "method_hook": "keyboard hook",
+    "method_hotkey": "system hotkey",
+    "method_gnome": "GNOME keyboard shortcut",
+    "method_portal": "desktop portal",
+    "method_manual": "manual setup",
+    "backend": "Registration method",
+    "backend_desc": "How the shortcut is set up on Linux. If it doesn't work on Wayland, try the desktop portal: your desktop asks you once to confirm the shortcut.",
+    "backend_auto": "Automatic (recommended)",
+    "backend_desktop": "Desktop keyboard settings",
+    "backend_portal": "Desktop portal (GlobalShortcuts)"
   },
   "time": {
     "now": "now",
@@ -394,5 +438,8 @@
     "rich_text": "Rich text",
     "files": "Files",
     "uri": "Link"
+  },
+  "overlay": {
+    "passive_hint": "Typing still goes to Windows Search. Click an item, or use ↑ ↓ Enter Esc here."
   }
 }

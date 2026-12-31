@@ -11,6 +11,7 @@ import { useKeybindings } from "./contexts/KeybindingContext.jsx";
 import { filterItems, reconcileItems } from "./utils/items.js";
 import { forgetThumbnail } from "./utils/thumbnails.js";
 import { hasOpenModal, useOverlayPinned, useAnyModalOpen } from "./utils/overlayStore.js";
+import { replayRemoteInput } from "./utils/remoteInput.js";
 import AppHeader from "./components/AppHeader";
 import TabBar, { TAB_IDS } from "./components/TabBar";
 import SearchBar from "./components/SearchBar";
@@ -94,6 +95,8 @@ function App() {
     const [selectedIndex, setSelectedIndex] = useState(0);
     const [selectedIds, setSelectedIds] = useState(() => new Set());
     const [toast, setToast] = useState(null);
+    // Shown without keyboard focus over the Windows taskbar Search.
+    const [passive, setPassive] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
     const [showCheatSheet, setShowCheatSheet] = useState(false);
     const [confirm, setConfirm] = useState(null); // { message, confirmLabel?, onConfirm }
@@ -376,7 +379,8 @@ function App() {
     useEffect(() => {
         let unlisten;
         let cancelled = false;
-        const onShown = () => {
+        const onShown = (event) => {
+            setPassive(Boolean(event?.payload?.passive));
             setActiveTab("clipboard");
             activeTabRef.current = "clipboard";
             setSearchQuery("");
@@ -404,6 +408,24 @@ function App() {
             unlisten?.();
         };
     }, [fetchItems, resetSelection, focusSearch]);
+
+    // Windows, over the taskbar Search: the overlay is shown without focus
+    // (taking it would close Search), and the backend forwards the clicks
+    // and navigation keys meant for it.
+    useEffect(() => {
+        let unlisten;
+        let cancelled = false;
+        Promise.resolve(listen("overlay-remote-input", (event) => replayRemoteInput(event?.payload)))
+            .then((fn) => {
+                if (cancelled) fn?.();
+                else unlisten = fn;
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+            unlisten?.();
+        };
+    }, []);
 
     // Typing is the primary interaction: the search box has focus on start,
     // after every tab switch and whenever the last dialog / menu closes
@@ -869,6 +891,12 @@ function App() {
                     </Suspense>
                 )}
             </main>
+
+            {passive && (
+                <div className="passive-hint" role="status">
+                    {t("overlay.passive_hint")}
+                </div>
+            )}
 
             <Footer
                 count={filterType !== "all" ? filteredItems.length : undefined}

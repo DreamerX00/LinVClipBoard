@@ -1,0 +1,2166 @@
+/* ============================================
+   LinVClipBoard — surface styles ("morphism")
+   ============================================
+   A second appearance axis next to the colour theme. ConfigContext writes
+   ui.morphism to html[data-morph]; "none" is the classic look and none of
+   the rules below apply to it.
+
+   How it works
+   ------------
+   1. Every [data-morph] element (the <html> element, and each live preview
+      card in Settings) gets the full set of --m-* tokens. The defaults
+      reproduce the classic look; a style block overrides some of them.
+      Because the tokens inherit, a preview card styles its contents with its
+      own style even inside a window that uses another one.
+   2. The consumer rules map the tokens onto the real class names. They only
+      apply below a non-"none" [data-morph] (wrapped in :where() so they
+      carry the same specificity as the base rules they replace; this file is
+      imported last). The .morph-mini-* preview rules apply always.
+   3. Style blocks only set --m-* tokens and the --radius-* scale, never the
+      theme variables, so every style works with every theme, light or dark.
+      Colours are derived from the theme with color-mix().
+
+   Platform rules (see themes.css): the window surface stays opaque, so the
+   glass styles paint their backdrop (blobs, mesh, grain) on .app itself and
+   put translucent cards on it. backdrop-filter is only used on dialogs.
+   Shadow tokens default to "0 0 #0000" rather than "none" so they can be
+   combined in comma lists.
+   ============================================ */
+
+/* ───────────────────────── token defaults ───────────────────────── */
+
+[data-morph] {
+    --radius-sm: 0.375rem;
+    --radius-md: 0.5rem;
+    --radius-lg: 0.75rem;
+    --radius-pill: 999px;
+
+    /* shared ingredients */
+    --m-zero: 0 0 #0000;
+    --m-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 .09'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    --m-blob-a: color-mix(in srgb, var(--accent) 38%, transparent);
+    --m-blob-b: color-mix(in srgb, var(--danger) 26%, transparent);
+    --m-blob-c: color-mix(in srgb, var(--success) 26%, transparent);
+    --m-blob-d: color-mix(in srgb, var(--warning) 22%, transparent);
+    --m-white: color-mix(in srgb, white 20%, transparent);
+    --m-black: color-mix(in srgb, black 25%, transparent);
+
+    /* window */
+    --m-font: var(--font-family);
+    --m-app-bg: var(--bg-primary);
+    --m-app-border: var(--border-strong);
+    --m-app-shadow: var(--m-zero);
+    --m-app-deco: none;
+    --m-app-deco-anim: none;
+    --m-app-deco-inset: 0;
+    --m-accent: var(--accent);
+    --m-on-accent: var(--on-accent);
+
+    /* header, tab bar, footer */
+    --m-bar-bg: var(--bg-secondary);
+    --m-bar-border: var(--border);
+    --m-bar-bw: 1px;
+    --m-bar-shadow: var(--m-zero);
+    --m-bar-margin: 0;
+    --m-bar-radius: 0;
+    --m-header-bg: var(--m-bar-bg);
+    --m-header-ink: var(--text-primary);
+    --m-header-ink2: var(--text-tertiary);
+    --m-header-accent: var(--accent);
+    --m-header-hover: var(--bg-glass-hover);
+    --m-title-glow: none;
+    --m-title-tracking: 0.01em;
+    --m-title-case: none;
+    --m-title-weight: 600;
+    --m-title-font: var(--m-font);
+    --m-pane-bg: var(--m-bar-bg);
+
+    /* the list region (Mica's content layer) */
+    --m-main-bg: transparent;
+    --m-main-shadow: var(--m-zero);
+    --m-main-margin: 0;
+    --m-main-radius: 0;
+    --m-list-pad: 0 var(--space-1) var(--space-2) var(--space-2);
+
+    /* search field and inputs */
+    --m-input-bg: var(--bg-glass);
+    --m-input-border: var(--border-strong);
+    --m-input-shadow: var(--m-zero);
+    --m-input-radius: var(--radius-md);
+    --m-input-focus-border: var(--accent);
+    --m-input-focus-shadow: 0 0 0 2px var(--accent-glow);
+    --m-input-transform: none;
+    --m-input-content-transform: none;
+
+    /* list rows */
+    --m-item-bg: transparent;
+    --m-item-border: transparent;
+    --m-item-bw: 1px;
+    --m-item-style: solid;
+    --m-item-shadow: var(--m-zero);
+    --m-item-radius: var(--radius-md);
+    --m-item-gap: 1px;
+    --m-item-transform: none;
+    --m-item-content-transform: none;
+    --m-item-clip: none;
+    --m-item-sheen: none;
+    --m-item-hover-bg: var(--bg-glass);
+    --m-item-hover-border: var(--m-item-border);
+    --m-item-hover-shadow: var(--m-item-shadow);
+    --m-item-hover-transform: var(--m-item-transform);
+    --m-item-pin-tint: var(--bg-pinned);
+    --m-item-pin-border: var(--m-item-border);
+    --m-item-sel-tint: var(--bg-selected);
+    --m-item-sel-base: var(--m-item-bg);
+    --m-item-sel-border: var(--accent);
+    --m-item-sel-shadow: var(--m-item-shadow);
+    --m-item-sel-transform: var(--m-item-transform);
+    --m-item-sel-sheen: var(--m-item-sheen);
+    --m-item-sel-bar: var(--accent);
+    --m-item-bar-w: 3px;
+    --m-item-bar-inset: 0.375rem;
+    --m-item-bar-left: -1px;
+    --m-item-bar-radius: 0 2px 2px 0;
+    --m-sel-ink: var(--text-primary);
+    --m-sel-ink2: var(--text-secondary);
+    --m-sel-ink3: var(--text-tertiary);
+    --m-sel-accent: var(--accent);
+    --m-sel-text-glow: none;
+    --m-sel-glass: var(--bg-glass);
+    --m-sel-line: var(--border);
+    --m-sel-icon-bg: var(--m-icon-bg);
+    --m-icon-bg: var(--bg-glass);
+    --m-icon-shadow: var(--m-zero);
+    --m-icon-radius: var(--radius-sm);
+
+    /* buttons, tabs, pills */
+    --m-btn-bg: var(--bg-glass);
+    --m-btn-border: var(--border-strong);
+    --m-btn-shadow: var(--m-zero);
+    --m-btn-radius: var(--radius-sm);
+    --m-btn-clip: none;
+    --m-btn-hover-bg: var(--bg-glass-hover);
+    --m-btn-active-bg: var(--bg-glass-active);
+    --m-btn-active-shadow: var(--m-btn-shadow);
+    --m-primary-bg: var(--accent);
+    --m-primary-hover-bg: var(--accent-hover);
+    --m-primary-ink: var(--on-accent);
+    --m-primary-shadow: var(--m-zero);
+    --m-hover-bg: var(--bg-glass-hover);
+    --m-tab-hover-bg: var(--bg-glass);
+    --m-tab-transform: none;
+    --m-tab-content-transform: none;
+    --m-active-bg: var(--bg-selected);
+    --m-active-ink: var(--accent);
+    --m-active-label: var(--text-primary);
+    --m-active-shadow: var(--m-zero);
+    --m-pill-bg: transparent;
+    --m-pill-border: var(--border-strong);
+    --m-pill-bw: 1px;
+    --m-pill-shadow: var(--m-zero);
+    --m-pill-radius: var(--radius-pill);
+    --m-pill-clip: none;
+    --m-pill-active-shadow: var(--m-pill-shadow);
+    --m-pill-active-border: transparent;
+
+    /* dialogs, menus, settings */
+    --m-surface-bg: var(--bg-secondary);
+    --m-surface-border: var(--border-strong);
+    --m-surface-shadow: var(--shadow-lg);
+    --m-surface-filter: none;
+    --m-section-bg: transparent;
+    --m-section-border: transparent;
+    --m-section-shadow: var(--m-zero);
+    --m-section-pad: 0;
+    --m-scroll-thumb: var(--scroll-thumb);
+}
+
+/* ───────────────────────── consumers ─────────────────────────
+   Selectors mirror the base rules; the :where() prefix keeps their weight. */
+
+:where([data-morph]:not([data-morph="none"])) .app {
+    --accent: var(--m-accent);
+    --on-accent: var(--m-on-accent);
+    isolation: isolate;
+    /* clip, not just hidden: the decorative layer must never make the
+       window programmatically scrollable (focus() / scrollIntoView). */
+    overflow: clip;
+    background: var(--m-app-bg);
+    border-color: var(--m-app-border);
+    box-shadow: var(--m-app-shadow);
+    font-family: var(--m-font);
+}
+
+/* Optional animated layer behind everything (Aurora). */
+:where([data-morph]:not([data-morph="none"])) .app::before {
+    content: "";
+    position: absolute;
+    inset: var(--m-app-deco-inset);
+    z-index: -1;
+    background: var(--m-app-deco);
+    animation: var(--m-app-deco-anim);
+    pointer-events: none;
+}
+
+:where([data-morph]:not([data-morph="none"])) .context-menu {
+    font-family: var(--m-font);
+}
+
+/* ---- bars ---- */
+:where([data-morph]:not([data-morph="none"])) :is(.app-header, .tab-bar, .app-footer, .settings-panel > .modal-header, .settings-tab-bar, .settings-footer) {
+    background: var(--m-bar-bg);
+    border-color: var(--m-bar-border);
+    border-width: var(--m-bar-bw);
+    box-shadow: var(--m-bar-shadow);
+    margin: var(--m-bar-margin);
+    border-radius: var(--m-bar-radius);
+}
+
+:where([data-morph]:not([data-morph="none"])) :is(.app-header, .settings-panel > .modal-header) {
+    --text-primary: var(--m-header-ink);
+    --text-tertiary: var(--m-header-ink2);
+    --accent: var(--m-header-accent);
+    background: var(--m-header-bg);
+}
+
+:where([data-morph]:not([data-morph="none"])) :is(.app-header, .settings-panel > .modal-header) .icon-btn:hover:not(:disabled) {
+    background: var(--m-header-hover);
+}
+
+:where([data-morph]:not([data-morph="none"])) :is(.app-header-title, .settings-panel .modal-title) {
+    font-family: var(--m-title-font);
+    font-weight: var(--m-title-weight);
+    letter-spacing: var(--m-title-tracking);
+    text-transform: var(--m-title-case);
+    text-shadow: var(--m-title-glow);
+}
+
+:where([data-morph]:not([data-morph="none"])) .preview-pane {
+    background: var(--m-pane-bg);
+    border-color: var(--m-bar-border);
+}
+
+:where([data-morph]:not([data-morph="none"])) .app-main {
+    margin: var(--m-main-margin);
+    border-radius: var(--m-main-radius) var(--m-main-radius) 0 0;
+    background: var(--m-main-bg);
+    box-shadow: var(--m-main-shadow);
+    overflow: hidden;
+}
+
+:where([data-morph]:not([data-morph="none"])) .clipboard-list {
+    padding: var(--m-list-pad);
+}
+
+/* ---- tabs ---- */
+:where([data-morph]:not([data-morph="none"])) :is(.tab-btn, .settings-tab) {
+    transform: var(--m-tab-transform);
+}
+
+:where([data-morph]:not([data-morph="none"])) :is(.tab-btn, .settings-tab) > * {
+    transform: var(--m-tab-content-transform);
+}
+
+:where([data-morph]:not([data-morph="none"])) :is(.tab-btn, .settings-tab):hover {
+    background: var(--m-tab-hover-bg);
+}
+
+:where([data-morph]:not([data-morph="none"])) :is(.tab-btn.active, .settings-tab.active, .icon-btn-active) {
+    --text-primary: var(--m-active-label);
+    background: var(--m-active-bg);
+    color: var(--m-active-ink);
+    box-shadow: var(--m-active-shadow);
+}
+
+/* ---- icon buttons ---- */
+:where([data-morph]:not([data-morph="none"])) .icon-btn:hover:not(:disabled) {
+    background: var(--m-hover-bg);
+}
+
+/* ---- search & inputs ---- */
+:where([data-morph]:not([data-morph="none"])) .search-bar {
+    background: var(--m-input-bg);
+    border-color: var(--m-input-border);
+    border-radius: var(--m-input-radius);
+    box-shadow: var(--m-input-shadow);
+    transform: var(--m-input-transform);
+}
+
+:where([data-morph]:not([data-morph="none"])) .search-bar > * {
+    transform: var(--m-input-content-transform);
+}
+
+:where([data-morph]:not([data-morph="none"])) .search-bar:focus-within {
+    border-color: var(--m-input-focus-border);
+    box-shadow: var(--m-input-focus-shadow);
+}
+
+:where([data-morph]:not([data-morph="none"])) :is(.search-bar-error, .search-bar-error:focus-within) {
+    border-color: var(--danger);
+    box-shadow: var(--m-input-shadow);
+}
+
+:where([data-morph]:not([data-morph="none"])) :is(.input, .segmented) {
+    background: var(--m-input-bg);
+    border-color: var(--m-input-border);
+    box-shadow: var(--m-input-shadow);
+}
+
+/* ---- filter pills ---- */
+:where([data-morph]:not([data-morph="none"])) .pill {
+    background: var(--m-pill-bg);
+    border-color: var(--m-pill-border);
+    border-width: var(--m-pill-bw);
+    border-radius: var(--m-pill-radius);
+    box-shadow: var(--m-pill-shadow);
+    clip-path: var(--m-pill-clip);
+}
+
+:where([data-morph]:not([data-morph="none"])) .pill:hover {
+    background: var(--bg-glass-hover);
+}
+
+:where([data-morph]:not([data-morph="none"])) :is(.pill-active, .pill-active:hover) {
+    background: var(--m-primary-bg);
+    border-color: var(--m-pill-active-border);
+    color: var(--m-primary-ink);
+    box-shadow: var(--m-pill-active-shadow);
+}
+
+/* ---- buttons ---- */
+:where([data-morph]:not([data-morph="none"])) .btn:not(.btn-primary, .btn-danger, .btn-ghost) {
+    background: var(--m-btn-bg);
+    border-color: var(--m-btn-border);
+    box-shadow: var(--m-btn-shadow);
+}
+
+:where([data-morph]:not([data-morph="none"])) .btn:not(.btn-primary, .btn-danger, .btn-ghost):hover:not(:disabled) {
+    background: var(--m-btn-hover-bg);
+}
+
+:where([data-morph]:not([data-morph="none"])) .btn:not(.btn-primary, .btn-danger, .btn-ghost):active:not(:disabled) {
+    background: var(--m-btn-active-bg);
+    box-shadow: var(--m-btn-active-shadow);
+}
+
+:where([data-morph]:not([data-morph="none"])) .btn {
+    border-radius: var(--m-btn-radius);
+    clip-path: var(--m-btn-clip);
+}
+
+:where([data-morph]:not([data-morph="none"])) .btn-primary {
+    background: var(--m-primary-bg);
+    color: var(--m-primary-ink);
+    box-shadow: var(--m-primary-shadow);
+}
+
+:where([data-morph]:not([data-morph="none"])) .btn-primary:hover:not(:disabled) {
+    background: var(--m-primary-hover-bg);
+}
+
+:where([data-morph]:not([data-morph="none"])) .theme-card {
+    background: var(--m-btn-bg);
+    border-color: var(--m-btn-border);
+    box-shadow: var(--m-btn-shadow);
+}
+
+:where([data-morph]:not([data-morph="none"])) :is(.theme-card-active, .theme-card-active:hover) {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent), var(--m-btn-shadow);
+}
+
+/* ---- list rows ---- */
+:where([data-morph]:not([data-morph="none"])) :is(.clip-item, .snippet-item),
+.morph-mini-item {
+    isolation: isolate;
+    background: var(--m-item-bg);
+    border-color: var(--m-item-border);
+    border-width: var(--m-item-bw);
+    border-style: var(--m-item-style);
+    border-radius: var(--m-item-radius);
+    box-shadow: var(--m-item-shadow);
+    transform: var(--m-item-transform);
+    clip-path: var(--m-item-clip);
+    transition: background var(--transition-fast), border-color var(--transition-fast),
+        box-shadow var(--transition-normal), transform var(--transition-normal);
+}
+
+:where([data-morph]:not([data-morph="none"])) :is(.clip-item + .clip-item, .snippet-item-wrap + .snippet-item-wrap),
+.morph-mini-item + .morph-mini-item {
+    margin-top: var(--m-item-gap);
+}
+
+/* Sheen / texture layer: above the row's background, below its content. */
+:where([data-morph]:not([data-morph="none"])) :is(.clip-item, .snippet-item)::after,
+.morph-mini-item::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--m-item-sheen);
+    pointer-events: none;
+}
+
+:where([data-morph]:not([data-morph="none"])) .snippet-item {
+    position: relative;
+}
+
+:where([data-morph]:not([data-morph="none"])) .clip-item > *,
+.morph-mini-item > * {
+    transform: var(--m-item-content-transform);
+}
+
+:where([data-morph]:not([data-morph="none"])) :is(.clip-item, .snippet-item):hover {
+    background: var(--m-item-hover-bg);
+    border-color: var(--m-item-hover-border);
+    box-shadow: var(--m-item-hover-shadow);
+    transform: var(--m-item-hover-transform);
+}
+
+:where([data-morph]:not([data-morph="none"])) .clip-item.pinned {
+    background: linear-gradient(var(--m-item-pin-tint), var(--m-item-pin-tint)), var(--m-item-bg);
+    border-color: var(--m-item-pin-border);
+}
+
+:where([data-morph]:not([data-morph="none"])) .clip-item.selected,
+.morph-mini-item.is-sel {
+    --text-primary: var(--m-sel-ink);
+    --text-secondary: var(--m-sel-ink2);
+    --text-tertiary: var(--m-sel-ink3);
+    --accent: var(--m-sel-accent);
+    --bg-glass: var(--m-sel-glass);
+    --border: var(--m-sel-line);
+    background: linear-gradient(var(--m-item-sel-tint), var(--m-item-sel-tint)), var(--m-item-sel-base);
+    border-color: var(--m-item-sel-border);
+    box-shadow: var(--m-item-sel-shadow);
+    transform: var(--m-item-sel-transform);
+}
+
+:where([data-morph]:not([data-morph="none"])) .clip-item.selected::after,
+.morph-mini-item.is-sel::after {
+    background: var(--m-item-sel-sheen);
+}
+
+:where([data-morph]:not([data-morph="none"])) .clip-item.selected::before {
+    left: var(--m-item-bar-left);
+    top: var(--m-item-bar-inset);
+    bottom: var(--m-item-bar-inset);
+    width: var(--m-item-bar-w);
+    border-radius: var(--m-item-bar-radius);
+    background: var(--m-item-sel-bar);
+}
+
+:where([data-morph]:not([data-morph="none"])) .clip-item.selected .clip-text {
+    text-shadow: var(--m-sel-text-glow);
+}
+
+:where([data-morph]:not([data-morph="none"])) .clip-item.checked {
+    background: linear-gradient(var(--m-item-sel-tint), var(--m-item-sel-tint)), var(--m-item-bg);
+}
+
+:where([data-morph]:not([data-morph="none"])) .clip-type,
+.morph-mini-icon {
+    background: var(--m-icon-bg);
+    border-radius: var(--m-icon-radius);
+    box-shadow: var(--m-icon-shadow);
+}
+
+:where([data-morph]:not([data-morph="none"])) .clip-item.selected .clip-type,
+.morph-mini-item.is-sel .morph-mini-icon {
+    background: var(--m-sel-icon-bg);
+}
+
+/* ---- floating surfaces ---- */
+:where([data-morph]:not([data-morph="none"])) :is(.modal:not(.settings-panel), .context-menu) {
+    background: var(--m-surface-bg);
+    border-color: var(--m-surface-border);
+    box-shadow: var(--m-surface-shadow);
+}
+
+/* Dialogs are the one large surface allowed a backdrop blur. */
+:where([data-morph]:not([data-morph="none"])) .modal:not(.settings-panel) {
+    -webkit-backdrop-filter: var(--m-surface-filter);
+    backdrop-filter: var(--m-surface-filter);
+}
+
+:where([data-morph]:not([data-morph="none"])) :is(.toast, .clip-actions, .selection-bar) {
+    background: var(--m-surface-bg);
+}
+
+:where([data-morph]:not([data-morph="none"])) :is(.settings-panel, .modal-overlay-fill) {
+    background: var(--m-app-bg);
+}
+
+:where([data-morph]:not([data-morph="none"])) .settings-section {
+    padding: var(--m-section-pad);
+    border: 1px solid var(--m-section-border);
+    border-radius: var(--radius-lg);
+    background: var(--m-section-bg);
+    box-shadow: var(--m-section-shadow);
+}
+
+:where([data-morph]:not([data-morph="none"])) .scroll-area {
+    scrollbar-color: var(--m-scroll-thumb) transparent;
+}
+
+@supports not (scrollbar-color: auto) {
+    :where([data-morph]:not([data-morph="none"])) .scroll-area::-webkit-scrollbar-thumb {
+        background: var(--m-scroll-thumb);
+    }
+}
+
+/* ───────────────────────── live preview cards (Settings) ───────────────────────── */
+
+/* The theme accent, saved at the root, so a preview card is not affected by a
+   window style that re-maps --accent (Mono). */
+html {
+    --m-theme-accent: var(--accent);
+    --m-theme-on-accent: var(--on-accent);
+}
+
+.morph-swatch {
+    --accent: var(--m-theme-accent);
+    --on-accent: var(--m-theme-on-accent);
+}
+
+.morph-card {
+    padding: 0.1875rem;
+}
+
+.morph-card .theme-card-name {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: 1.2;
+    min-height: 2.4em;
+    align-content: center;
+}
+
+.morph-grid {
+    grid-template-columns: repeat(auto-fill, minmax(5.75rem, 1fr));
+}
+
+.morph-groups {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.morph-swatch {
+    display: block;
+    border-radius: calc(var(--radius-md) - 0.125rem);
+    overflow: hidden;
+    overflow: clip;
+    /* Scale the style's radii down to the miniature. */
+    --mini: 0.5;
+}
+
+.morph-mini {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    height: 4.75rem;
+    padding: 0 0.3125rem 0.3125rem;
+    background: var(--m-app-bg);
+    font-family: var(--m-font);
+    overflow: hidden;
+    overflow: clip;
+}
+
+.morph-mini::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--m-app-deco);
+    pointer-events: none;
+}
+
+.morph-mini-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    height: 0.875rem;
+    margin: 0 -0.3125rem;
+    padding: 0 0.3125rem;
+    background: var(--m-header-bg);
+    border-bottom: var(--m-bar-bw) solid var(--m-bar-border);
+    box-shadow: var(--m-bar-shadow);
+}
+
+.morph-mini-dot {
+    width: 0.375rem;
+    height: 0.375rem;
+    border-radius: 50%;
+    background: var(--m-header-accent);
+    flex: none;
+}
+
+.morph-mini-bar .morph-mini-line {
+    width: 1.75rem;
+    background: var(--m-header-ink);
+    opacity: 0.7;
+}
+
+.morph-mini-input {
+    flex: none;
+    height: 0.6875rem;
+    border: 1px solid var(--m-input-border);
+    border-radius: calc(var(--m-input-radius) * var(--mini));
+    background: var(--m-input-bg);
+    box-shadow: var(--m-input-shadow);
+    transform: var(--m-input-transform);
+}
+
+.morph-mini-item {
+    position: relative;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    height: 1.125rem;
+    padding: 0 0.25rem;
+    border-radius: calc(var(--m-item-radius) * var(--mini));
+}
+
+.morph-mini-item.is-sel::before {
+    content: "";
+    position: absolute;
+    left: var(--m-item-bar-left);
+    top: 0.1875rem;
+    bottom: 0.1875rem;
+    width: 2px;
+    border-radius: var(--m-item-bar-radius);
+    background: var(--m-item-sel-bar);
+}
+
+.morph-mini-icon {
+    flex: none;
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: calc(var(--m-icon-radius) * var(--mini));
+    background: var(--m-icon-bg);
+}
+
+.morph-mini-item .morph-mini-icon {
+    border: 1px solid color-mix(in srgb, var(--text-tertiary) 35%, transparent);
+}
+
+.morph-mini-item.is-sel .morph-mini-icon {
+    border-color: var(--accent);
+}
+
+.morph-mini-line {
+    display: block;
+    flex: 0 1 auto;
+    width: 65%;
+    height: 0.25rem;
+    border-radius: 0.125rem;
+    background: var(--text-secondary);
+    opacity: 0.8;
+}
+
+.morph-mini-line-short {
+    width: 45%;
+    background: var(--text-tertiary);
+}
+
+/* ───────────────────────── the styles ───────────────────────── */
+
+/* ===== Glass — glassmorphism: translucent cards over colour blobs ===== */
+[data-morph="glass"] {
+    --radius-sm: 0.5rem;
+    --radius-md: 0.875rem;
+    --radius-lg: 1.125rem;
+    --m-glass: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+    --m-glass-edge: color-mix(in srgb, var(--text-primary) 15%, transparent);
+    --m-glass-hi: inset 0 1px 0 color-mix(in srgb, white 20%, transparent);
+
+    --m-app-bg:
+        radial-gradient(circle at 10% 12%, color-mix(in srgb, var(--accent) 58%, transparent), transparent 42%),
+        radial-gradient(circle at 92% 34%, color-mix(in srgb, var(--danger) 42%, transparent), transparent 40%),
+        radial-gradient(circle at 36% 96%, color-mix(in srgb, var(--success) 40%, transparent), transparent 46%),
+        var(--bg-primary);
+    --m-bar-bg: color-mix(in srgb, var(--bg-secondary) 42%, transparent);
+    --m-bar-border: var(--m-glass-edge);
+    --m-bar-shadow: var(--m-glass-hi);
+    --m-pane-bg: var(--m-glass);
+    --m-input-bg: var(--m-glass);
+    --m-input-border: var(--m-glass-edge);
+    --m-input-shadow: var(--m-glass-hi), 0 2px 8px color-mix(in srgb, black 10%, transparent);
+    --m-item-bg: var(--m-glass);
+    --m-item-border: var(--m-glass-edge);
+    --m-item-shadow: var(--m-glass-hi), 0 4px 14px color-mix(in srgb, black 14%, transparent);
+    --m-item-gap: 0.375rem;
+    --m-item-hover-bg: color-mix(in srgb, var(--bg-secondary) 70%, transparent);
+    --m-item-sel-tint: color-mix(in srgb, var(--accent) 24%, transparent);
+    --m-item-sel-border: color-mix(in srgb, var(--accent) 70%, transparent);
+    --m-item-sel-shadow: var(--m-glass-hi), 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent), 0 6px 18px color-mix(in srgb, var(--accent) 22%, transparent);
+    --m-icon-bg: color-mix(in srgb, var(--text-primary) 8%, transparent);
+    --m-btn-bg: var(--m-glass);
+    --m-btn-border: var(--m-glass-edge);
+    --m-btn-shadow: var(--m-glass-hi);
+    --m-btn-hover-bg: color-mix(in srgb, var(--bg-secondary) 75%, transparent);
+    --m-pill-bg: color-mix(in srgb, var(--bg-secondary) 40%, transparent);
+    --m-pill-border: var(--m-glass-edge);
+    --m-active-bg: color-mix(in srgb, var(--accent) 22%, transparent);
+    --m-active-shadow: var(--m-glass-hi);
+    --m-primary-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 35%, transparent);
+    --m-surface-bg: color-mix(in srgb, var(--bg-secondary) 80%, transparent);
+    --m-surface-border: var(--m-glass-edge);
+    --m-surface-shadow: var(--m-glass-hi), var(--shadow-lg);
+    --m-surface-filter: blur(18px) saturate(1.4);
+    --m-section-bg: var(--m-glass);
+    --m-section-border: var(--m-glass-edge);
+    --m-section-shadow: var(--m-glass-hi);
+    --m-section-pad: var(--space-3);
+}
+
+/* ===== Frosted — milky, grainy, borderless frost over soft pastels ===== */
+[data-morph="frosted"] {
+    --radius-sm: 0.5rem;
+    --radius-md: 0.75rem;
+    --radius-lg: 1rem;
+    --m-frost: color-mix(in srgb, color-mix(in srgb, var(--bg-secondary) 84%, white) 66%, transparent);
+    --m-frost-edge: inset 0 1px 0 color-mix(in srgb, white 24%, transparent), inset 0 0 0 1px color-mix(in srgb, white 6%, transparent);
+
+    --m-app-bg:
+        var(--m-noise),
+        radial-gradient(ellipse 75% 60% at 0% 0%, color-mix(in srgb, var(--accent) 42%, transparent), transparent 70%),
+        radial-gradient(ellipse 65% 60% at 100% 100%, color-mix(in srgb, var(--success) 32%, transparent), transparent 70%),
+        radial-gradient(ellipse 60% 50% at 100% 20%, color-mix(in srgb, var(--danger) 26%, transparent), transparent 70%),
+        var(--bg-primary);
+    --m-bar-bg: var(--m-noise), color-mix(in srgb, color-mix(in srgb, var(--bg-secondary) 88%, white) 55%, transparent);
+    --m-bar-border: transparent;
+    --m-bar-shadow: 0 1px 0 color-mix(in srgb, white 8%, transparent);
+    --m-pane-bg: var(--m-frost);
+    --m-input-bg: var(--m-frost);
+    --m-input-border: transparent;
+    --m-input-shadow: var(--m-frost-edge), 0 2px 10px color-mix(in srgb, black 10%, transparent);
+    --m-item-bg: var(--m-frost);
+    --m-item-sheen: var(--m-noise);
+    --m-item-shadow: var(--m-frost-edge), 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent), 0 6px 20px -6px color-mix(in srgb, black 26%, transparent);
+    --m-item-gap: 0.375rem;
+    --m-item-hover-bg: color-mix(in srgb, color-mix(in srgb, var(--bg-secondary) 80%, white) 80%, transparent);
+    --m-item-sel-tint: color-mix(in srgb, var(--accent) 20%, transparent);
+    --m-item-sel-border: transparent;
+    --m-item-sel-shadow: var(--m-frost-edge), inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 65%, transparent), 0 8px 22px -8px color-mix(in srgb, var(--accent) 45%, transparent);
+    --m-item-sel-bar: transparent;
+    --m-icon-bg: color-mix(in srgb, white 10%, transparent);
+    --m-icon-shadow: inset 0 1px 0 color-mix(in srgb, white 18%, transparent);
+    --m-btn-bg: var(--m-frost);
+    --m-btn-border: transparent;
+    --m-btn-shadow: var(--m-frost-edge);
+    --m-pill-bg: var(--m-frost);
+    --m-pill-border: transparent;
+    --m-pill-shadow: var(--m-frost-edge);
+    --m-active-bg: var(--m-frost);
+    --m-active-shadow: var(--m-frost-edge), 0 2px 8px color-mix(in srgb, black 12%, transparent);
+    --m-surface-bg: var(--m-noise), color-mix(in srgb, color-mix(in srgb, var(--bg-secondary) 86%, white) 86%, transparent);
+    --m-surface-border: transparent;
+    --m-surface-shadow: var(--m-frost-edge), var(--shadow-lg);
+    --m-surface-filter: blur(24px) saturate(1.2);
+    --m-section-bg: var(--m-frost);
+    --m-section-shadow: var(--m-frost-edge);
+    --m-section-pad: var(--space-3);
+}
+
+/* ===== Liquid Glass — clear capsules with specular rims and light streaks ===== */
+[data-morph="liquid-glass"] {
+    --radius-sm: 0.75rem;
+    --radius-md: 1.25rem;
+    --radius-lg: 1.5rem;
+    --m-liquid: color-mix(in srgb, var(--bg-secondary) 42%, transparent);
+    --m-rim:
+        inset 0 1px 1px color-mix(in srgb, white 55%, transparent),
+        inset 0 -1px 1px color-mix(in srgb, black 14%, transparent),
+        inset 0 0 0 1px color-mix(in srgb, white 12%, transparent),
+        inset 0 0 14px color-mix(in srgb, white 7%, transparent);
+    --m-streak: linear-gradient(165deg, color-mix(in srgb, white 24%, transparent) 0%, transparent 34%, transparent 72%, color-mix(in srgb, white 9%, transparent) 100%);
+
+    --m-app-bg:
+        radial-gradient(ellipse 60% 50% at 15% 10%, color-mix(in srgb, var(--accent) 55%, transparent), transparent 70%),
+        radial-gradient(ellipse 55% 45% at 90% 45%, color-mix(in srgb, var(--danger) 36%, transparent), transparent 70%),
+        radial-gradient(ellipse 70% 50% at 30% 100%, color-mix(in srgb, var(--success) 34%, transparent), transparent 70%),
+        linear-gradient(160deg, color-mix(in srgb, var(--accent) 14%, var(--bg-primary)), var(--bg-primary));
+    --m-bar-bg: var(--m-streak), color-mix(in srgb, var(--bg-secondary) 34%, transparent);
+    --m-bar-border: color-mix(in srgb, white 14%, transparent);
+    --m-bar-shadow: inset 0 1px 0 color-mix(in srgb, white 22%, transparent);
+    --m-pane-bg: var(--m-liquid);
+    --m-input-bg: var(--m-liquid);
+    --m-input-border: transparent;
+    --m-input-radius: var(--radius-pill);
+    --m-input-shadow: var(--m-rim);
+    --m-input-focus-border: transparent;
+    --m-input-focus-shadow: var(--m-rim), 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);
+    --m-item-bg: var(--m-liquid);
+    --m-item-sheen: var(--m-streak);
+    --m-item-shadow: var(--m-rim), 0 8px 22px -8px color-mix(in srgb, black 30%, transparent);
+    --m-item-gap: 0.4375rem;
+    --m-item-hover-bg: color-mix(in srgb, var(--bg-secondary) 58%, transparent);
+    --m-item-sel-tint: color-mix(in srgb, var(--accent) 26%, transparent);
+    --m-item-sel-border: transparent;
+    --m-item-sel-shadow: var(--m-rim), inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 65%, transparent), 0 10px 24px -8px color-mix(in srgb, var(--accent) 50%, transparent);
+    --m-item-sel-bar: transparent;
+    --m-icon-bg: color-mix(in srgb, white 12%, transparent);
+    --m-icon-radius: var(--radius-pill);
+    --m-icon-shadow: inset 0 1px 0 color-mix(in srgb, white 40%, transparent), inset 0 -1px 1px color-mix(in srgb, black 12%, transparent);
+    --m-btn-bg: var(--m-streak), var(--m-liquid);
+    --m-btn-border: transparent;
+    --m-btn-radius: var(--radius-pill);
+    --m-btn-shadow: var(--m-rim);
+    --m-btn-hover-bg: var(--m-streak), color-mix(in srgb, var(--bg-secondary) 60%, transparent);
+    --m-primary-bg: var(--m-streak), var(--accent);
+    --m-primary-hover-bg: var(--m-streak), var(--accent-hover);
+    --m-primary-shadow: var(--m-rim), 0 6px 16px -4px color-mix(in srgb, var(--accent) 55%, transparent);
+    --m-pill-bg: var(--m-liquid);
+    --m-pill-border: transparent;
+    --m-pill-shadow: var(--m-rim);
+    --m-active-bg: var(--m-streak), color-mix(in srgb, var(--accent) 24%, transparent);
+    --m-active-shadow: var(--m-rim);
+    --m-surface-bg: var(--m-streak), color-mix(in srgb, var(--bg-secondary) 78%, transparent);
+    --m-surface-border: transparent;
+    --m-surface-shadow: var(--m-rim), var(--shadow-lg);
+    --m-surface-filter: blur(22px) saturate(1.6);
+    --m-section-bg: var(--m-liquid);
+    --m-section-shadow: var(--m-rim);
+    --m-section-pad: var(--space-3);
+}
+
+/* ===== Lens — magnifier glass: thick rims, glints, chromatic fringes on a dot grid ===== */
+[data-morph="lens"] {
+    --radius-sm: 0.5rem;
+    --radius-md: 1rem;
+    --radius-lg: 1.25rem;
+    --m-lens: color-mix(in srgb, var(--bg-secondary) 74%, transparent);
+    --m-glint: radial-gradient(120% 150% at 22% -30%, color-mix(in srgb, white 20%, transparent), transparent 52%);
+    --m-fringe: inset 1.5px 0 0 rgba(255, 64, 129, 0.32), inset -1.5px 0 0 rgba(0, 200, 255, 0.34);
+    --m-bezel:
+        inset 0 0 0 1px color-mix(in srgb, white 13%, transparent),
+        inset 0 -7px 12px -8px color-mix(in srgb, black 40%, transparent),
+        inset 0 6px 10px -8px color-mix(in srgb, white 30%, transparent);
+
+    --m-app-bg:
+        radial-gradient(circle, color-mix(in srgb, var(--text-primary) 13%, transparent) 1px, transparent 1.5px) 0 0 / 14px 14px,
+        radial-gradient(ellipse 70% 60% at 70% 20%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+        var(--bg-primary);
+    --m-bar-bg: var(--m-glint), color-mix(in srgb, var(--bg-secondary) 82%, transparent);
+    --m-bar-border: color-mix(in srgb, var(--text-primary) 12%, transparent);
+    --m-pane-bg: var(--m-lens);
+    --m-input-bg: var(--m-glint), var(--m-lens);
+    --m-input-border: transparent;
+    --m-input-radius: var(--radius-pill);
+    --m-input-shadow: var(--m-bezel), var(--m-fringe);
+    --m-input-focus-border: transparent;
+    --m-input-focus-shadow: var(--m-bezel), var(--m-fringe), 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+    --m-item-bg: var(--m-lens);
+    --m-item-sheen: var(--m-glint);
+    --m-item-shadow: var(--m-bezel), var(--m-fringe), 0 10px 18px -12px color-mix(in srgb, black 45%, transparent);
+    --m-item-gap: 0.4375rem;
+    --m-item-hover-bg: color-mix(in srgb, var(--bg-secondary) 88%, transparent);
+    --m-item-sel-tint: color-mix(in srgb, var(--accent) 16%, transparent);
+    --m-item-sel-sheen: radial-gradient(90% 140% at 12% 50%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 60%), var(--m-glint);
+    --m-item-sel-border: transparent;
+    --m-item-sel-shadow: var(--m-bezel), inset 2px 0 0 rgba(255, 64, 129, 0.5), inset -2px 0 0 rgba(0, 200, 255, 0.5), 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent), 0 12px 22px -10px color-mix(in srgb, var(--accent) 50%, transparent);
+    --m-item-sel-bar: transparent;
+    --m-icon-bg: var(--m-glint), color-mix(in srgb, var(--text-primary) 8%, transparent);
+    --m-icon-radius: 50%;
+    --m-icon-shadow: inset 0 0 0 1px color-mix(in srgb, white 14%, transparent), inset 0 -3px 5px -3px color-mix(in srgb, black 40%, transparent);
+    --m-btn-bg: var(--m-glint), var(--m-lens);
+    --m-btn-border: transparent;
+    --m-btn-radius: var(--radius-pill);
+    --m-btn-shadow: var(--m-bezel);
+    --m-pill-bg: var(--m-glint), var(--m-lens);
+    --m-pill-border: transparent;
+    --m-pill-shadow: var(--m-bezel);
+    --m-active-bg: var(--m-glint), color-mix(in srgb, var(--accent) 22%, transparent);
+    --m-active-shadow: var(--m-bezel);
+    --m-surface-bg: var(--m-glint), color-mix(in srgb, var(--bg-secondary) 90%, transparent);
+    --m-surface-border: transparent;
+    --m-surface-shadow: var(--m-bezel), var(--m-fringe), var(--shadow-lg);
+    --m-surface-filter: blur(16px);
+    --m-section-bg: var(--m-glint), var(--m-lens);
+    --m-section-shadow: var(--m-bezel);
+    --m-section-pad: var(--space-3);
+}
+
+/* ===== Acrylic — Fluent acrylic: tinted grainy material, small radii, pill indicator ===== */
+[data-morph="acrylic"] {
+    --radius-sm: 0.25rem;
+    --radius-md: 0.375rem;
+    --radius-lg: 0.5rem;
+    --m-acryl: var(--m-noise), color-mix(in srgb, var(--bg-secondary) 68%, transparent);
+    --m-stroke: color-mix(in srgb, var(--text-primary) 9%, transparent);
+
+    --m-app-bg:
+        var(--m-noise),
+        linear-gradient(color-mix(in srgb, var(--bg-primary) 30%, transparent), color-mix(in srgb, var(--bg-primary) 30%, transparent)),
+        radial-gradient(ellipse 90% 70% at 0% 100%, color-mix(in srgb, var(--accent) 48%, transparent), transparent 70%),
+        radial-gradient(ellipse 80% 60% at 100% 0%, color-mix(in srgb, var(--danger) 32%, transparent), transparent 70%),
+        radial-gradient(ellipse 60% 50% at 80% 70%, color-mix(in srgb, var(--success) 18%, transparent), transparent 70%),
+        var(--bg-primary);
+    --m-bar-bg: var(--m-acryl);
+    --m-bar-border: var(--m-stroke);
+    --m-pane-bg: var(--m-acryl);
+    --m-input-bg: color-mix(in srgb, var(--bg-secondary) 80%, transparent);
+    --m-input-border: var(--m-stroke);
+    --m-input-radius: var(--radius-sm);
+    --m-input-shadow: inset 0 -1px 0 color-mix(in srgb, var(--text-primary) 38%, transparent);
+    --m-input-focus-border: var(--m-stroke);
+    --m-input-focus-shadow: inset 0 -2px 0 var(--accent);
+    --m-item-bg: var(--m-acryl);
+    --m-item-border: var(--m-stroke);
+    --m-item-radius: var(--radius-md);
+    --m-item-shadow: 0 1px 2px color-mix(in srgb, black 12%, transparent);
+    --m-item-gap: 0.25rem;
+    --m-item-hover-bg: var(--m-noise), color-mix(in srgb, var(--bg-secondary) 86%, transparent);
+    --m-item-sel-tint: color-mix(in srgb, var(--text-primary) 7%, transparent);
+    --m-item-sel-border: var(--m-stroke);
+    --m-item-sel-bar: var(--accent);
+    --m-item-bar-w: 3px;
+    --m-item-bar-inset: calc(50% - 0.5rem);
+    --m-item-bar-left: 3px;
+    --m-item-bar-radius: var(--radius-pill);
+    --m-icon-bg: transparent;
+    --m-btn-bg: color-mix(in srgb, var(--bg-secondary) 82%, transparent);
+    --m-btn-border: var(--m-stroke);
+    --m-btn-shadow: inset 0 -1px 0 color-mix(in srgb, black 16%, transparent);
+    --m-primary-shadow: inset 0 -1px 0 color-mix(in srgb, black 25%, transparent);
+    --m-pill-bg: color-mix(in srgb, var(--bg-secondary) 70%, transparent);
+    --m-pill-border: var(--m-stroke);
+    --m-pill-radius: var(--radius-sm);
+    --m-active-bg: color-mix(in srgb, var(--text-primary) 7%, transparent);
+    --m-active-shadow: inset 0 -2px 0 var(--accent);
+    --m-surface-bg: var(--m-noise), color-mix(in srgb, var(--bg-secondary) 86%, transparent);
+    --m-surface-border: var(--m-stroke);
+    --m-surface-shadow: 0 8px 16px color-mix(in srgb, black 26%, transparent), 0 0 2px color-mix(in srgb, black 20%, transparent);
+    --m-surface-filter: blur(30px) saturate(1.25);
+    --m-section-bg: var(--m-acryl);
+    --m-section-border: var(--m-stroke);
+    --m-section-pad: var(--space-3);
+}
+
+/* ===== Mica — Fluent Mica: wallpaper-tinted backdrop, a raised content layer ===== */
+[data-morph="mica"] {
+    --radius-sm: 0.25rem;
+    --radius-md: 0.375rem;
+    --radius-lg: 0.5rem;
+    --m-layer: color-mix(in srgb, var(--bg-secondary) 76%, color-mix(in srgb, var(--text-primary) 4%, transparent));
+    --m-stroke: color-mix(in srgb, var(--text-primary) 8%, transparent);
+
+    --m-app-bg:
+        radial-gradient(ellipse 120% 70% at 0% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+        radial-gradient(ellipse 90% 60% at 100% 10%, color-mix(in srgb, var(--danger) 8%, transparent), transparent 70%),
+        var(--bg-primary);
+    --m-bar-bg: transparent;
+    --m-bar-border: transparent;
+    --m-main-bg: var(--m-layer);
+    --m-main-shadow: 0 0 0 1px var(--m-stroke), 0 2px 8px color-mix(in srgb, black 8%, transparent);
+    --m-main-margin: var(--space-2) var(--space-2) 0;
+    --m-main-radius: var(--radius-lg);
+    --m-list-pad: var(--space-1) var(--space-1) var(--space-2) var(--space-1);
+    --m-pane-bg: transparent;
+    --m-input-bg: color-mix(in srgb, var(--bg-secondary) 70%, transparent);
+    --m-input-border: var(--m-stroke);
+    --m-input-radius: var(--radius-sm);
+    --m-input-shadow: inset 0 -1px 0 color-mix(in srgb, var(--text-primary) 35%, transparent);
+    --m-input-focus-border: var(--m-stroke);
+    --m-input-focus-shadow: inset 0 -2px 0 var(--accent);
+    --m-item-radius: var(--radius-md);
+    --m-item-hover-bg: color-mix(in srgb, var(--text-primary) 5%, transparent);
+    --m-item-sel-tint: color-mix(in srgb, var(--text-primary) 8%, transparent);
+    --m-item-sel-border: transparent;
+    --m-item-sel-bar: var(--accent);
+    --m-item-bar-w: 3px;
+    --m-item-bar-inset: calc(50% - 0.5rem);
+    --m-item-bar-left: 2px;
+    --m-item-bar-radius: var(--radius-pill);
+    --m-icon-bg: transparent;
+    --m-btn-bg: color-mix(in srgb, var(--bg-secondary) 80%, transparent);
+    --m-btn-border: var(--m-stroke);
+    --m-btn-shadow: inset 0 -1px 0 color-mix(in srgb, black 14%, transparent);
+    --m-pill-border: var(--m-stroke);
+    --m-pill-radius: var(--radius-sm);
+    --m-tab-hover-bg: color-mix(in srgb, var(--text-primary) 5%, transparent);
+    --m-active-bg: transparent;
+    --m-active-shadow: inset 0 -2px 0 var(--accent);
+    --m-surface-bg: var(--m-layer);
+    --m-surface-border: var(--m-stroke);
+    --m-surface-shadow: 0 8px 24px color-mix(in srgb, black 24%, transparent);
+    --m-section-bg: var(--m-layer);
+    --m-section-border: var(--m-stroke);
+    --m-section-pad: var(--space-3);
+}
+
+/* ===== Aurora — drifting northern-light ribbons behind dark translucent rows ===== */
+[data-morph="aurora"] {
+    --radius-sm: 0.5rem;
+    --radius-md: 0.75rem;
+    --radius-lg: 1rem;
+    --m-veil: color-mix(in srgb, var(--bg-primary) 58%, transparent);
+
+    --m-app-bg:
+        radial-gradient(ellipse 90% 40% at 50% -5%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 70%),
+        linear-gradient(180deg, color-mix(in srgb, var(--accent) 6%, var(--bg-primary)), var(--bg-primary) 60%);
+    --m-app-deco:
+        linear-gradient(118deg, transparent 22%, color-mix(in srgb, var(--success) 30%, transparent) 34%, transparent 46%),
+        linear-gradient(100deg, transparent 38%, color-mix(in srgb, var(--accent) 34%, transparent) 52%, transparent 66%),
+        linear-gradient(130deg, transparent 58%, color-mix(in srgb, var(--danger) 18%, transparent) 68%, transparent 78%);
+    --m-app-deco-anim: m-aurora 26s ease-in-out infinite alternate;
+    --m-app-deco-inset: -25%;
+    --m-bar-bg: color-mix(in srgb, var(--bg-primary) 45%, transparent);
+    --m-bar-border: color-mix(in srgb, var(--text-primary) 9%, transparent);
+    --m-pane-bg: var(--m-veil);
+    --m-input-bg: var(--m-veil);
+    --m-input-border: color-mix(in srgb, var(--text-primary) 14%, transparent);
+    --m-input-radius: var(--radius-pill);
+    --m-item-bg: var(--m-veil);
+    --m-item-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 8%, transparent);
+    --m-item-gap: 0.25rem;
+    --m-item-hover-bg: color-mix(in srgb, var(--bg-primary) 72%, transparent);
+    --m-item-sel-tint: transparent;
+    --m-item-sel-base: linear-gradient(90deg, color-mix(in srgb, var(--accent) 34%, transparent), color-mix(in srgb, var(--success) 14%, transparent)), color-mix(in srgb, var(--bg-primary) 62%, transparent);
+    --m-item-sel-border: transparent;
+    --m-item-sel-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 12%, transparent), 0 0 18px -4px color-mix(in srgb, var(--accent) 45%, transparent);
+    --m-item-sel-bar: linear-gradient(var(--accent), var(--success));
+    --m-item-bar-left: 0;
+    --m-item-bar-inset: 0.25rem;
+    --m-icon-bg: color-mix(in srgb, var(--text-primary) 7%, transparent);
+    --m-btn-bg: var(--m-veil);
+    --m-btn-border: color-mix(in srgb, var(--text-primary) 14%, transparent);
+    --m-btn-radius: var(--radius-pill);
+    --m-primary-bg: linear-gradient(100deg, var(--accent), color-mix(in srgb, var(--accent) 55%, var(--success)));
+    --m-pill-bg: var(--m-veil);
+    --m-pill-border: color-mix(in srgb, var(--text-primary) 12%, transparent);
+    --m-active-bg: linear-gradient(180deg, color-mix(in srgb, var(--accent) 26%, transparent), transparent);
+    --m-surface-bg: color-mix(in srgb, var(--bg-secondary) 88%, transparent);
+    --m-surface-filter: blur(18px);
+    --m-section-bg: var(--m-veil);
+    --m-section-border: color-mix(in srgb, var(--text-primary) 9%, transparent);
+    --m-section-pad: var(--space-3);
+}
+
+@keyframes m-aurora {
+    0% { transform: translate3d(-6%, -2%, 0) rotate(-2deg); }
+    100% { transform: translate3d(6%, 3%, 0) rotate(3deg); }
+}
+
+/* ===== Clay — claymorphism: puffy pastel blobs with inner highlights ===== */
+[data-morph="clay"] {
+    --radius-sm: 0.75rem;
+    --radius-md: 1.25rem;
+    --radius-lg: 1.5rem;
+    --m-clay: color-mix(in srgb, var(--bg-secondary) 86%, var(--accent));
+    --m-puff:
+        6px 8px 16px color-mix(in srgb, black 22%, transparent),
+        inset -4px -5px 9px color-mix(in srgb, black 15%, transparent),
+        inset 4px 5px 9px color-mix(in srgb, white 20%, transparent);
+    --m-puff-sm:
+        3px 4px 8px color-mix(in srgb, black 20%, transparent),
+        inset -2px -3px 5px color-mix(in srgb, black 14%, transparent),
+        inset 2px 3px 5px color-mix(in srgb, white 22%, transparent);
+
+    --m-app-bg:
+        radial-gradient(ellipse 80% 60% at 100% 0%, color-mix(in srgb, var(--danger) 10%, transparent), transparent 70%),
+        linear-gradient(160deg, color-mix(in srgb, var(--bg-primary) 90%, var(--accent)), color-mix(in srgb, var(--bg-primary) 94%, var(--success)));
+    --m-bar-bg: transparent;
+    --m-bar-border: transparent;
+    --m-title-weight: 800;
+    --m-pane-bg: color-mix(in srgb, var(--bg-secondary) 60%, transparent);
+    --m-list-pad: var(--space-2) var(--space-2) var(--space-3) var(--space-3);
+    --m-input-bg: var(--m-clay);
+    --m-input-border: transparent;
+    --m-input-radius: var(--radius-pill);
+    --m-input-shadow: var(--m-puff-sm);
+    --m-input-focus-border: transparent;
+    --m-input-focus-shadow: var(--m-puff-sm), 0 0 0 2px var(--accent);
+    --m-item-bg: var(--m-clay);
+    --m-item-shadow: var(--m-puff);
+    --m-item-gap: 0.75rem;
+    --m-item-hover-bg: color-mix(in srgb, var(--bg-secondary) 80%, var(--accent));
+    --m-item-hover-transform: translateY(-1px);
+    --m-item-pin-tint: color-mix(in srgb, var(--warning) 16%, transparent);
+    --m-item-sel-tint: transparent;
+    --m-item-sel-base: color-mix(in srgb, var(--bg-secondary) 66%, var(--accent));
+    --m-item-sel-border: transparent;
+    --m-item-sel-shadow:
+        8px 10px 20px color-mix(in srgb, var(--accent) 30%, transparent),
+        inset -5px -6px 10px color-mix(in srgb, black 16%, transparent),
+        inset 5px 6px 10px color-mix(in srgb, white 26%, transparent);
+    --m-item-sel-transform: translateY(-1px);
+    --m-item-sel-bar: transparent;
+    --m-icon-bg: color-mix(in srgb, var(--bg-secondary) 70%, var(--accent));
+    --m-icon-radius: 0.6rem;
+    --m-icon-shadow: inset -2px -2px 4px color-mix(in srgb, black 16%, transparent), inset 2px 2px 4px color-mix(in srgb, white 25%, transparent);
+    --m-btn-bg: var(--m-clay);
+    --m-btn-border: transparent;
+    --m-btn-radius: var(--radius-pill);
+    --m-btn-shadow: var(--m-puff-sm);
+    --m-btn-active-shadow: inset 2px 3px 6px color-mix(in srgb, black 22%, transparent);
+    --m-primary-shadow: var(--m-puff-sm);
+    --m-pill-bg: var(--m-clay);
+    --m-pill-border: transparent;
+    --m-pill-shadow: var(--m-puff-sm);
+    --m-active-bg: var(--m-clay);
+    --m-active-shadow: var(--m-puff-sm);
+    --m-surface-bg: var(--m-clay);
+    --m-surface-border: transparent;
+    --m-surface-shadow: var(--m-puff), var(--shadow-lg);
+    --m-section-bg: color-mix(in srgb, var(--bg-secondary) 92%, var(--accent));
+    --m-section-shadow: var(--m-puff);
+    --m-section-pad: var(--space-3) var(--space-4);
+}
+
+/* ===== Neumorphic — soft UI: one surface colour, raised by light and shadow ===== */
+[data-morph="neu"] {
+    --radius-sm: 0.625rem;
+    --radius-md: 0.875rem;
+    --radius-lg: 1.125rem;
+    --m-neu: color-mix(in srgb, var(--bg-primary) 92%, var(--text-primary));
+    --m-neu-dark: color-mix(in srgb, var(--m-neu) 55%, black);
+    --m-neu-light: color-mix(in srgb, var(--m-neu) 76%, white);
+    --m-raise: 5px 5px 10px var(--m-neu-dark), -4px -4px 9px var(--m-neu-light);
+    --m-raise-sm: 3px 3px 6px var(--m-neu-dark), -2px -2px 5px var(--m-neu-light);
+    --m-press: inset 3px 3px 7px var(--m-neu-dark), inset -3px -3px 7px var(--m-neu-light);
+
+    --m-app-bg: var(--m-neu);
+    --m-app-border: transparent;
+    --m-bar-bg: var(--m-neu);
+    --m-bar-border: transparent;
+    --m-pane-bg: var(--m-neu);
+    --m-list-pad: var(--space-2) var(--space-2) var(--space-3) var(--space-3);
+    --m-input-bg: var(--m-neu);
+    --m-input-border: transparent;
+    --m-input-radius: var(--radius-pill);
+    --m-input-shadow: var(--m-press);
+    --m-input-focus-border: transparent;
+    --m-input-focus-shadow: var(--m-press), 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+    --m-item-bg: var(--m-neu);
+    --m-item-shadow: var(--m-raise);
+    --m-item-gap: 0.75rem;
+    --m-item-hover-bg: var(--m-neu);
+    --m-item-hover-shadow: 7px 7px 14px var(--m-neu-dark), -5px -5px 12px var(--m-neu-light);
+    --m-item-pin-tint: color-mix(in srgb, var(--warning) 8%, transparent);
+    --m-item-sel-tint: transparent;
+    --m-item-sel-border: transparent;
+    --m-item-sel-shadow: var(--m-press);
+    --m-item-sel-bar: var(--accent);
+    --m-item-bar-left: 0.375rem;
+    --m-item-bar-w: 3px;
+    --m-item-bar-inset: 0.625rem;
+    --m-item-bar-radius: var(--radius-pill);
+    --m-icon-bg: var(--m-neu);
+    --m-icon-radius: 50%;
+    --m-icon-shadow: var(--m-raise-sm);
+    --m-btn-bg: var(--m-neu);
+    --m-btn-border: transparent;
+    --m-btn-radius: var(--radius-pill);
+    --m-btn-shadow: var(--m-raise-sm);
+    --m-btn-hover-bg: var(--m-neu);
+    --m-btn-active-bg: var(--m-neu);
+    --m-btn-active-shadow: var(--m-press);
+    --m-primary-shadow: var(--m-raise-sm);
+    --m-hover-bg: var(--m-neu);
+    --m-tab-hover-bg: var(--m-neu);
+    --m-pill-bg: var(--m-neu);
+    --m-pill-border: transparent;
+    --m-pill-shadow: var(--m-raise-sm);
+    --m-pill-active-shadow: var(--m-press);
+    --m-primary-bg: var(--m-neu);
+    --m-primary-hover-bg: var(--m-neu);
+    --m-primary-ink: var(--accent);
+    --m-active-bg: var(--m-neu);
+    --m-active-shadow: var(--m-press);
+    --m-surface-bg: var(--m-neu);
+    --m-surface-border: transparent;
+    --m-surface-shadow: 10px 10px 24px var(--m-neu-dark), -6px -6px 18px var(--m-neu-light);
+    --m-section-bg: var(--m-neu);
+    --m-section-shadow: var(--m-raise);
+    --m-section-pad: var(--space-3) var(--space-4);
+}
+
+/* ===== Neu Inset — engraved soft UI: rows are carved wells, the selection pops out ===== */
+[data-morph="neu-inset"] {
+    --radius-sm: 0.5rem;
+    --radius-md: 0.75rem;
+    --radius-lg: 1rem;
+    --m-neu: color-mix(in srgb, var(--bg-primary) 90%, var(--text-primary));
+    --m-neu-dark: color-mix(in srgb, var(--m-neu) 50%, black);
+    --m-neu-light: color-mix(in srgb, var(--m-neu) 74%, white);
+    --m-well: inset 4px 4px 8px var(--m-neu-dark), inset -4px -4px 8px var(--m-neu-light);
+    --m-well-sm: inset 2px 2px 4px var(--m-neu-dark), inset -2px -2px 4px var(--m-neu-light);
+    --m-convex: linear-gradient(145deg, color-mix(in srgb, var(--m-neu) 88%, white), color-mix(in srgb, var(--m-neu) 90%, black));
+
+    --m-app-bg: var(--m-neu);
+    --m-app-border: transparent;
+    --m-bar-bg: var(--m-neu);
+    --m-bar-border: transparent;
+    --m-bar-shadow: inset 0 -2px 3px -1px var(--m-neu-dark), inset 0 -1px 0 var(--m-neu-light);
+    --m-pane-bg: var(--m-neu);
+    --m-list-pad: var(--space-2) var(--space-2) var(--space-3) var(--space-3);
+    --m-input-bg: var(--m-convex);
+    --m-input-border: transparent;
+    --m-input-radius: var(--radius-pill);
+    --m-input-shadow: 3px 3px 6px var(--m-neu-dark), -3px -3px 6px var(--m-neu-light);
+    --m-input-focus-border: transparent;
+    --m-input-focus-shadow: 3px 3px 6px var(--m-neu-dark), -3px -3px 6px var(--m-neu-light), 0 0 0 2px var(--accent);
+    --m-item-bg: var(--m-neu);
+    --m-item-shadow: var(--m-well);
+    --m-item-gap: 0.625rem;
+    --m-item-hover-bg: color-mix(in srgb, var(--m-neu) 94%, var(--accent));
+    --m-item-pin-tint: color-mix(in srgb, var(--warning) 8%, transparent);
+    --m-item-sel-tint: transparent;
+    --m-item-sel-base: var(--m-convex);
+    --m-item-sel-border: transparent;
+    --m-item-sel-shadow: 6px 6px 12px var(--m-neu-dark), -5px -5px 10px var(--m-neu-light), inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent);
+    --m-item-sel-bar: transparent;
+    --m-sel-ink3: var(--text-secondary);
+    --m-icon-bg: var(--m-neu);
+    --m-icon-shadow: var(--m-well-sm);
+    --m-btn-bg: var(--m-neu);
+    --m-btn-border: transparent;
+    --m-btn-shadow: var(--m-well-sm);
+    --m-btn-hover-bg: var(--m-neu);
+    --m-btn-active-shadow: 2px 2px 4px var(--m-neu-dark), -2px -2px 4px var(--m-neu-light);
+    --m-hover-bg: var(--m-neu);
+    --m-tab-hover-bg: var(--m-neu);
+    --m-pill-bg: var(--m-neu);
+    --m-pill-border: transparent;
+    --m-pill-shadow: var(--m-well-sm);
+    --m-pill-active-shadow: 2px 2px 5px var(--m-neu-dark), -2px -2px 5px var(--m-neu-light);
+    --m-active-bg: var(--m-convex);
+    --m-active-shadow: 2px 2px 5px var(--m-neu-dark), -2px -2px 5px var(--m-neu-light);
+    --m-surface-bg: var(--m-neu);
+    --m-surface-border: transparent;
+    --m-surface-shadow: 10px 10px 24px var(--m-neu-dark), -6px -6px 18px var(--m-neu-light);
+    --m-section-bg: var(--m-neu);
+    --m-section-shadow: var(--m-well);
+    --m-section-pad: var(--space-3) var(--space-4);
+}
+
+/* ===== Skeuomorphic — linen, glossy toolbars, beveled paper cards, gel selection ===== */
+[data-morph="skeuo"] {
+    --radius-sm: 0.3125rem;
+    --radius-md: 0.4375rem;
+    --radius-lg: 0.625rem;
+    --m-bevel: inset 0 1px 0 color-mix(in srgb, white 30%, transparent), inset 0 -1px 0 color-mix(in srgb, black 18%, transparent);
+    --m-toolbar: linear-gradient(180deg, color-mix(in srgb, var(--bg-secondary) 80%, white) 0%, var(--bg-secondary) 55%, color-mix(in srgb, var(--bg-secondary) 86%, black) 100%);
+    --m-card: linear-gradient(180deg, color-mix(in srgb, var(--bg-secondary) 92%, white), color-mix(in srgb, var(--bg-secondary) 95%, black));
+    --m-edge: color-mix(in srgb, black 32%, transparent);
+
+    --m-app-bg:
+        repeating-linear-gradient(0deg, color-mix(in srgb, var(--text-primary) 3.5%, transparent) 0 1px, transparent 1px 3px),
+        repeating-linear-gradient(90deg, color-mix(in srgb, var(--text-primary) 3%, transparent) 0 1px, transparent 1px 4px),
+        linear-gradient(180deg, color-mix(in srgb, var(--bg-primary) 94%, white), var(--bg-primary));
+    --m-bar-bg: var(--m-toolbar);
+    --m-bar-border: var(--m-edge);
+    --m-bar-shadow: inset 0 1px 0 color-mix(in srgb, white 28%, transparent), 0 1px 3px color-mix(in srgb, black 25%, transparent);
+    --m-title-glow: 0 1px 0 color-mix(in srgb, var(--bg-primary) 60%, transparent);
+    --m-title-weight: 700;
+    --m-pane-bg: var(--m-card);
+    --m-input-bg: color-mix(in srgb, var(--bg-primary) 92%, white);
+    --m-input-border: var(--m-edge);
+    --m-input-radius: var(--radius-pill);
+    --m-input-shadow: inset 0 2px 3px color-mix(in srgb, black 28%, transparent), 0 1px 0 color-mix(in srgb, white 18%, transparent);
+    --m-input-focus-shadow: inset 0 2px 3px color-mix(in srgb, black 28%, transparent), 0 0 0 3px var(--accent-glow);
+    --m-item-bg: var(--m-card);
+    --m-item-border: var(--m-edge);
+    --m-item-shadow: var(--m-bevel), 0 1px 2px color-mix(in srgb, black 28%, transparent), 0 3px 5px -2px color-mix(in srgb, black 22%, transparent);
+    --m-item-gap: 0.3125rem;
+    --m-item-hover-bg: linear-gradient(180deg, color-mix(in srgb, var(--bg-secondary) 86%, white), var(--bg-secondary));
+    --m-item-sel-tint: transparent;
+    --m-item-sel-base: linear-gradient(180deg, color-mix(in srgb, var(--accent) 88%, white) 0%, var(--accent) 50%, color-mix(in srgb, var(--accent) 82%, black) 100%);
+    --m-item-sel-sheen: linear-gradient(180deg, color-mix(in srgb, white 20%, transparent), transparent 50%);
+    --m-item-sel-border: color-mix(in srgb, var(--accent) 60%, black);
+    --m-item-sel-shadow: inset 0 1px 0 color-mix(in srgb, white 40%, transparent), 0 2px 4px color-mix(in srgb, black 30%, transparent);
+    --m-item-sel-bar: transparent;
+    --m-sel-ink: var(--on-accent);
+    --m-sel-ink2: color-mix(in srgb, var(--on-accent) 90%, transparent);
+    --m-sel-ink3: color-mix(in srgb, var(--on-accent) 82%, transparent);
+    --m-sel-accent: var(--on-accent);
+    --m-sel-glass: color-mix(in srgb, var(--on-accent) 18%, transparent);
+    --m-sel-line: color-mix(in srgb, var(--on-accent) 40%, transparent);
+    --m-sel-icon-bg: color-mix(in srgb, var(--on-accent) 18%, transparent);
+    --m-icon-bg: linear-gradient(180deg, color-mix(in srgb, var(--bg-primary) 90%, white), color-mix(in srgb, var(--bg-primary) 90%, black));
+    --m-icon-shadow: inset 0 1px 0 color-mix(in srgb, white 25%, transparent), 0 0 0 1px var(--m-edge), 0 1px 2px color-mix(in srgb, black 25%, transparent);
+    --m-btn-bg: var(--m-toolbar);
+    --m-btn-border: var(--m-edge);
+    --m-btn-shadow: var(--m-bevel), 0 1px 2px color-mix(in srgb, black 25%, transparent);
+    --m-btn-hover-bg: linear-gradient(180deg, color-mix(in srgb, var(--bg-secondary) 72%, white), var(--bg-secondary));
+    --m-btn-active-bg: linear-gradient(180deg, color-mix(in srgb, var(--bg-secondary) 85%, black), var(--bg-secondary));
+    --m-btn-active-shadow: inset 0 2px 3px color-mix(in srgb, black 30%, transparent);
+    --m-primary-bg: linear-gradient(180deg, color-mix(in srgb, var(--accent) 85%, white), color-mix(in srgb, var(--accent) 85%, black));
+    --m-primary-shadow: inset 0 1px 0 color-mix(in srgb, white 35%, transparent), 0 1px 2px color-mix(in srgb, black 30%, transparent);
+    --m-pill-bg: var(--m-toolbar);
+    --m-pill-border: var(--m-edge);
+    --m-pill-shadow: var(--m-bevel);
+    --m-active-bg: linear-gradient(180deg, color-mix(in srgb, var(--bg-secondary) 82%, black), color-mix(in srgb, var(--bg-secondary) 94%, black));
+    --m-active-shadow: inset 0 2px 4px color-mix(in srgb, black 35%, transparent), 0 1px 0 color-mix(in srgb, white 15%, transparent);
+    --m-surface-bg: var(--m-card);
+    --m-surface-border: var(--m-edge);
+    --m-surface-shadow: var(--m-bevel), 0 12px 30px color-mix(in srgb, black 45%, transparent);
+    --m-section-bg: var(--m-card);
+    --m-section-border: var(--m-edge);
+    --m-section-shadow: var(--m-bevel), 0 2px 4px color-mix(in srgb, black 18%, transparent);
+    --m-section-pad: var(--space-3);
+}
+
+/* ===== Metallic — brushed steel, chrome bevels, anodised selection ===== */
+[data-morph="metallic"] {
+    --radius-sm: 0.25rem;
+    --radius-md: 0.375rem;
+    --radius-lg: 0.5rem;
+    --m-steel: color-mix(in srgb, var(--bg-secondary) 88%, var(--text-tertiary));
+    --m-brush:
+        repeating-linear-gradient(0deg, color-mix(in srgb, white 3.5%, transparent) 0 1px, transparent 1px 2px, color-mix(in srgb, black 3.5%, transparent) 2px 3px, transparent 3px 5px);
+    --m-chrome: linear-gradient(180deg,
+        color-mix(in srgb, var(--m-steel) 72%, white) 0%,
+        var(--m-steel) 46%,
+        color-mix(in srgb, var(--m-steel) 82%, black) 54%,
+        color-mix(in srgb, var(--m-steel) 92%, white) 100%);
+    --m-plate: linear-gradient(180deg, color-mix(in srgb, var(--bg-secondary) 86%, white) 0%, var(--bg-secondary) 45%, color-mix(in srgb, var(--bg-secondary) 88%, black) 100%);
+    --m-bevel: inset 0 1px 0 color-mix(in srgb, white 32%, transparent), inset 0 -1px 0 color-mix(in srgb, black 28%, transparent);
+
+    --m-app-bg: var(--m-brush), linear-gradient(115deg, color-mix(in srgb, var(--bg-primary) 86%, var(--text-tertiary)), var(--bg-primary) 45%, color-mix(in srgb, var(--bg-primary) 90%, var(--text-tertiary)));
+    --m-bar-bg: var(--m-brush), var(--m-plate);
+    --m-header-bg: var(--m-brush), var(--m-chrome);
+    --m-header-ink2: var(--text-secondary);
+    --m-bar-border: color-mix(in srgb, black 38%, transparent);
+    --m-bar-shadow: var(--m-bevel);
+    --m-title-weight: 700;
+    --m-title-tracking: 0.04em;
+    --m-pane-bg: var(--m-brush), var(--m-plate);
+    --m-input-bg: color-mix(in srgb, var(--bg-primary) 94%, black);
+    --m-input-border: color-mix(in srgb, black 40%, transparent);
+    --m-input-radius: var(--radius-sm);
+    --m-input-shadow: inset 0 2px 4px color-mix(in srgb, black 35%, transparent), 0 1px 0 color-mix(in srgb, white 14%, transparent);
+    --m-item-bg: var(--m-brush), var(--m-plate);
+    --m-item-border: color-mix(in srgb, black 32%, transparent);
+    --m-item-shadow: var(--m-bevel), 0 1px 2px color-mix(in srgb, black 30%, transparent);
+    --m-item-gap: 0.25rem;
+    --m-item-hover-bg: var(--m-brush), linear-gradient(180deg, color-mix(in srgb, var(--bg-secondary) 78%, white), var(--bg-secondary));
+    --m-item-sel-tint: transparent;
+    --m-item-sel-base: var(--m-brush), linear-gradient(180deg, color-mix(in srgb, var(--accent) 46%, var(--bg-secondary)) 0%, color-mix(in srgb, var(--accent) 30%, var(--bg-secondary)) 50%, color-mix(in srgb, var(--accent) 38%, var(--bg-secondary)) 100%);
+    --m-item-sel-border: color-mix(in srgb, var(--accent) 55%, black);
+    --m-item-sel-shadow: var(--m-bevel), 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 2px 6px color-mix(in srgb, black 30%, transparent);
+    --m-item-sel-bar: transparent;
+    --m-icon-bg: var(--m-chrome);
+    --m-icon-radius: 50%;
+    --m-icon-shadow: var(--m-bevel), 0 0 0 1px color-mix(in srgb, black 30%, transparent);
+    --m-btn-bg: var(--m-chrome);
+    --m-btn-border: color-mix(in srgb, black 38%, transparent);
+    --m-btn-shadow: var(--m-bevel);
+    --m-btn-hover-bg: linear-gradient(180deg, color-mix(in srgb, var(--m-steel) 62%, white), var(--m-steel));
+    --m-btn-active-shadow: inset 0 2px 3px color-mix(in srgb, black 35%, transparent);
+    --m-primary-bg: linear-gradient(180deg, color-mix(in srgb, var(--accent) 75%, white) 0%, var(--accent) 48%, color-mix(in srgb, var(--accent) 80%, black) 52%, var(--accent) 100%);
+    --m-primary-shadow: var(--m-bevel);
+    --m-pill-bg: var(--m-chrome);
+    --m-pill-border: color-mix(in srgb, black 35%, transparent);
+    --m-pill-radius: var(--radius-sm);
+    --m-pill-shadow: var(--m-bevel);
+    --m-active-bg: linear-gradient(180deg, color-mix(in srgb, var(--m-steel) 85%, black), var(--m-steel));
+    --m-active-shadow: inset 0 2px 4px color-mix(in srgb, black 35%, transparent);
+    --m-surface-bg: var(--m-brush), var(--m-plate);
+    --m-surface-border: color-mix(in srgb, black 40%, transparent);
+    --m-surface-shadow: var(--m-bevel), 0 14px 30px color-mix(in srgb, black 45%, transparent);
+    --m-section-bg: var(--m-brush), var(--m-plate);
+    --m-section-border: color-mix(in srgb, black 30%, transparent);
+    --m-section-shadow: var(--m-bevel);
+    --m-section-pad: var(--space-3);
+    --m-scroll-thumb: color-mix(in srgb, var(--text-tertiary) 65%, transparent);
+}
+
+/* ===== Paper — Material: opaque sheets, elevation shadows, tonal selection ===== */
+[data-morph="paper"] {
+    --radius-sm: 0.5rem;
+    --radius-md: 0.75rem;
+    --radius-lg: 1rem;
+    --m-e1: 0 1px 2px color-mix(in srgb, black 22%, transparent), 0 1px 3px 1px color-mix(in srgb, black 10%, transparent);
+    --m-e2: 0 1px 2px color-mix(in srgb, black 22%, transparent), 0 2px 6px 2px color-mix(in srgb, black 12%, transparent);
+    --m-e3: 0 4px 8px 3px color-mix(in srgb, black 15%, transparent), 0 1px 3px color-mix(in srgb, black 25%, transparent);
+    --m-tonal: color-mix(in srgb, var(--accent) 18%, var(--bg-secondary));
+
+    --m-app-bg: var(--bg-primary);
+    --m-bar-bg: var(--bg-primary);
+    --m-bar-border: transparent;
+    --m-header-bg: var(--bg-secondary);
+    --m-bar-shadow: var(--m-zero);
+    --m-pane-bg: var(--bg-secondary);
+    --m-input-bg: color-mix(in srgb, var(--bg-secondary) 92%, var(--accent));
+    --m-input-border: transparent;
+    --m-input-radius: var(--radius-pill);
+    --m-input-focus-border: transparent;
+    --m-input-focus-shadow: var(--m-e1), inset 0 0 0 2px var(--accent);
+    --m-item-bg: var(--bg-secondary);
+    --m-item-shadow: var(--m-e1);
+    --m-item-gap: 0.375rem;
+    --m-list-pad: var(--space-1) var(--space-2) var(--space-2) var(--space-2);
+    --m-item-hover-bg: linear-gradient(color-mix(in srgb, var(--text-primary) 6%, transparent), color-mix(in srgb, var(--text-primary) 6%, transparent)), var(--bg-secondary);
+    --m-item-hover-shadow: var(--m-e2);
+    --m-item-sel-tint: transparent;
+    --m-item-sel-base: var(--m-tonal);
+    --m-item-sel-border: transparent;
+    --m-item-sel-shadow: var(--m-e2);
+    --m-item-sel-bar: transparent;
+    --m-icon-bg: color-mix(in srgb, var(--accent) 14%, transparent);
+    --m-icon-radius: 50%;
+    --m-btn-bg: color-mix(in srgb, var(--accent) 16%, var(--bg-secondary));
+    --m-btn-border: transparent;
+    --m-btn-radius: var(--radius-pill);
+    --m-btn-hover-bg: color-mix(in srgb, var(--accent) 24%, var(--bg-secondary));
+    --m-btn-active-shadow: var(--m-e1);
+    --m-primary-shadow: var(--m-e1);
+    --m-pill-radius: var(--radius-sm);
+    --m-pill-border: color-mix(in srgb, var(--text-tertiary) 45%, transparent);
+    --m-tab-hover-bg: color-mix(in srgb, var(--text-primary) 6%, transparent);
+    --m-active-bg: color-mix(in srgb, var(--accent) 22%, transparent);
+    --m-active-label: var(--text-primary);
+    --m-surface-bg: var(--bg-secondary);
+    --m-surface-border: transparent;
+    --m-surface-shadow: var(--m-e3);
+    --m-section-bg: var(--bg-secondary);
+    --m-section-shadow: var(--m-e1);
+    --m-section-pad: var(--space-3) var(--space-4);
+}
+
+/* ===== Flat — solid colour blocks, an accent header, no shadows or borders ===== */
+[data-morph="flat"] {
+    --radius-sm: 0.1875rem;
+    --radius-md: 0.25rem;
+    --radius-lg: 0.375rem;
+    --m-block: color-mix(in srgb, var(--bg-secondary) 85%, var(--text-primary));
+
+    --m-app-border: transparent;
+    --m-bar-bg: var(--bg-secondary);
+    --m-bar-border: transparent;
+    --m-header-bg: var(--accent);
+    --m-header-ink: var(--on-accent);
+    --m-header-ink2: color-mix(in srgb, var(--on-accent) 80%, transparent);
+    --m-header-accent: var(--on-accent);
+    --m-header-hover: color-mix(in srgb, var(--on-accent) 18%, transparent);
+    --m-title-weight: 700;
+    --m-pane-bg: var(--bg-secondary);
+    --m-input-bg: var(--bg-secondary);
+    --m-input-border: transparent;
+    --m-input-radius: var(--radius-sm);
+    --m-input-focus-border: transparent;
+    --m-input-focus-shadow: inset 0 -2px 0 var(--accent);
+    --m-item-bg: var(--bg-secondary);
+    --m-item-radius: var(--radius-sm);
+    --m-item-gap: 2px;
+    --m-item-hover-bg: var(--m-block);
+    --m-item-pin-tint: color-mix(in srgb, var(--warning) 18%, transparent);
+    --m-item-sel-tint: transparent;
+    --m-item-sel-base: var(--accent);
+    --m-item-sel-border: transparent;
+    --m-item-sel-bar: transparent;
+    --m-sel-ink: var(--on-accent);
+    --m-sel-ink2: color-mix(in srgb, var(--on-accent) 88%, transparent);
+    --m-sel-ink3: color-mix(in srgb, var(--on-accent) 78%, transparent);
+    --m-sel-accent: var(--on-accent);
+    --m-sel-glass: color-mix(in srgb, var(--on-accent) 18%, transparent);
+    --m-sel-line: color-mix(in srgb, var(--on-accent) 40%, transparent);
+    --m-sel-icon-bg: color-mix(in srgb, var(--on-accent) 18%, transparent);
+    --m-icon-bg: var(--m-block);
+    --m-btn-bg: var(--m-block);
+    --m-btn-border: transparent;
+    --m-btn-hover-bg: color-mix(in srgb, var(--bg-secondary) 75%, var(--text-primary));
+    --m-pill-bg: var(--bg-secondary);
+    --m-pill-border: transparent;
+    --m-pill-radius: var(--radius-sm);
+    --m-active-bg: var(--accent);
+    --m-active-ink: var(--on-accent);
+    --m-active-label: var(--on-accent);
+    --m-surface-bg: var(--bg-secondary);
+    --m-surface-border: transparent;
+    --m-surface-shadow: var(--m-zero);
+    --m-section-bg: var(--bg-secondary);
+    --m-section-pad: var(--space-3);
+}
+
+/* ===== Wireframe — no fills: hairlines, dashed pins and corner registration marks ===== */
+[data-morph="outline"] {
+    --radius-sm: 0.125rem;
+    --radius-md: 0.1875rem;
+    --radius-lg: 0.25rem;
+    --m-line: color-mix(in srgb, var(--text-primary) 16%, transparent);
+    --m-mark: var(--text-secondary);
+    --m-ticks:
+        linear-gradient(var(--m-mark), var(--m-mark)) 0 0 / 9px 2px no-repeat,
+        linear-gradient(var(--m-mark), var(--m-mark)) 0 0 / 2px 9px no-repeat,
+        linear-gradient(var(--m-mark), var(--m-mark)) 100% 0 / 9px 2px no-repeat,
+        linear-gradient(var(--m-mark), var(--m-mark)) 100% 0 / 2px 9px no-repeat,
+        linear-gradient(var(--m-mark), var(--m-mark)) 0 100% / 9px 2px no-repeat,
+        linear-gradient(var(--m-mark), var(--m-mark)) 0 100% / 2px 9px no-repeat,
+        linear-gradient(var(--m-mark), var(--m-mark)) 100% 100% / 9px 2px no-repeat,
+        linear-gradient(var(--m-mark), var(--m-mark)) 100% 100% / 2px 9px no-repeat;
+    --m-ticks-sel:
+        linear-gradient(var(--accent), var(--accent)) 0 0 / 11px 2px no-repeat,
+        linear-gradient(var(--accent), var(--accent)) 0 0 / 2px 9px no-repeat,
+        linear-gradient(var(--accent), var(--accent)) 100% 0 / 11px 2px no-repeat,
+        linear-gradient(var(--accent), var(--accent)) 100% 0 / 2px 9px no-repeat,
+        linear-gradient(var(--accent), var(--accent)) 0 100% / 11px 2px no-repeat,
+        linear-gradient(var(--accent), var(--accent)) 0 100% / 2px 9px no-repeat,
+        linear-gradient(var(--accent), var(--accent)) 100% 100% / 11px 2px no-repeat,
+        linear-gradient(var(--accent), var(--accent)) 100% 100% / 2px 9px no-repeat;
+
+    --m-app-bg: var(--bg-primary);
+    --m-app-border: var(--m-line);
+    --m-bar-bg: transparent;
+    --m-bar-border: var(--m-line);
+    --m-pane-bg: transparent;
+    --m-input-bg: transparent;
+    --m-input-border: var(--m-line);
+    --m-input-focus-shadow: var(--m-zero);
+    --m-item-bg: transparent;
+    --m-item-border: var(--m-line);
+    --m-item-sheen: var(--m-ticks);
+    --m-item-gap: 0.375rem;
+    --m-item-hover-bg: transparent;
+    --m-item-hover-border: var(--text-tertiary);
+    --m-item-pin-tint: transparent;
+    --m-item-pin-border: var(--warning);
+    --m-item-sel-tint: transparent;
+    --m-item-sel-border: var(--accent);
+    --m-item-sel-sheen: var(--m-ticks-sel);
+    --m-item-sel-shadow: 0 0 0 1px var(--accent);
+    --m-item-sel-bar: transparent;
+    --m-icon-bg: transparent;
+    --m-icon-shadow: inset 0 0 0 1px var(--m-line);
+    --m-btn-bg: transparent;
+    --m-btn-border: var(--m-line);
+    --m-btn-hover-bg: transparent;
+    --m-btn-active-bg: transparent;
+    --m-primary-bg: transparent;
+    --m-primary-hover-bg: color-mix(in srgb, var(--accent) 10%, transparent);
+    --m-primary-ink: var(--accent);
+    --m-primary-shadow: inset 0 0 0 1px var(--accent);
+    --m-hover-bg: transparent;
+    --m-tab-hover-bg: transparent;
+    --m-pill-border: var(--m-line);
+    --m-pill-active-border: var(--accent);
+    --m-active-bg: transparent;
+    --m-active-shadow: inset 0 0 0 1px var(--accent);
+    --m-surface-bg: var(--bg-primary);
+    --m-surface-border: var(--text-tertiary);
+    --m-surface-shadow: var(--m-zero);
+    --m-section-border: var(--m-line);
+    --m-section-pad: var(--space-3);
+}
+
+/* Wireframe marks pinned rows with a dashed warning outline instead of a tint. */
+:where([data-morph]:not([data-morph="none"])) .clip-item.pinned:not(.selected) {
+    border-style: var(--m-pin-style, var(--m-item-style));
+}
+
+[data-morph="outline"] {
+    --m-pin-style: dashed;
+}
+
+/* ===== Bento — floating tiles: every bar, field and row is its own card ===== */
+[data-morph="bento"] {
+    --radius-sm: 0.5rem;
+    --radius-md: 0.875rem;
+    --radius-lg: 1.125rem;
+    --m-tile: var(--bg-secondary);
+    --m-tile-edge: color-mix(in srgb, var(--text-primary) 8%, transparent);
+
+    --m-app-bg: color-mix(in srgb, var(--bg-primary) 90%, black);
+    --m-bar-bg: var(--m-tile);
+    --m-bar-border: transparent;
+    --m-bar-shadow: 0 0 0 1px var(--m-tile-edge);
+    --m-bar-margin: var(--space-2) var(--space-2) 0;
+    --m-bar-radius: var(--radius-md);
+    --m-pane-bg: var(--m-tile);
+    --m-input-bg: var(--m-tile);
+    --m-input-border: var(--m-tile-edge);
+    --m-input-radius: var(--radius-md);
+    --m-item-bg: var(--m-tile);
+    --m-item-border: var(--m-tile-edge);
+    --m-item-radius: var(--radius-md);
+    --m-item-gap: 0.375rem;
+    --m-list-pad: var(--space-1) var(--space-1) var(--space-2) var(--space-2);
+    --m-item-hover-bg: color-mix(in srgb, var(--bg-secondary) 92%, var(--text-primary));
+    --m-item-sel-tint: color-mix(in srgb, var(--accent) 16%, transparent);
+    --m-item-sel-border: var(--accent);
+    --m-item-sel-shadow: 0 0 0 1px var(--accent);
+    --m-item-sel-bar: transparent;
+    --m-icon-bg: color-mix(in srgb, var(--accent) 14%, transparent);
+    --m-icon-radius: 0.5rem;
+    --m-btn-bg: var(--m-tile);
+    --m-btn-border: var(--m-tile-edge);
+    --m-pill-bg: var(--m-tile);
+    --m-pill-border: var(--m-tile-edge);
+    --m-pill-radius: var(--radius-sm);
+    --m-active-bg: color-mix(in srgb, var(--accent) 18%, transparent);
+    --m-surface-border: var(--m-tile-edge);
+    --m-section-bg: var(--m-tile);
+    --m-section-border: var(--m-tile-edge);
+    --m-section-pad: var(--space-3);
+}
+
+/* The footer tile sits on the bottom edge with the same gap. */
+:where([data-morph="bento"]) .app-footer,
+:where([data-morph="bento"]) .settings-footer {
+    margin: var(--space-2);
+}
+
+/* ===== Mono — monochrome, monospaced, hairline rows, inverted selection ===== */
+[data-morph="minimal-mono"] {
+    --radius-sm: 0;
+    --radius-md: 0;
+    --radius-lg: 0;
+    --radius-pill: 0;
+    --m-hair: color-mix(in srgb, var(--text-primary) 14%, transparent);
+
+    --m-font: var(--font-mono);
+    --m-accent: var(--text-primary);
+    --m-on-accent: var(--bg-primary);
+    --m-app-bg: var(--bg-primary);
+    --m-app-border: var(--m-hair);
+    --m-bar-bg: var(--bg-primary);
+    --m-bar-border: var(--m-hair);
+    --m-header-accent: var(--text-primary);
+    --m-title-case: uppercase;
+    --m-title-tracking: 0.12em;
+    --m-title-weight: 700;
+    --m-pane-bg: var(--bg-primary);
+    --m-input-bg: transparent;
+    --m-input-border: transparent;
+    --m-input-radius: 0;
+    --m-input-shadow: inset 0 -1px 0 var(--text-tertiary);
+    --m-input-focus-border: transparent;
+    --m-input-focus-shadow: inset 0 -2px 0 var(--text-primary);
+    --m-item-bg: transparent;
+    --m-item-radius: 0;
+    --m-item-shadow: 0 1px 0 var(--m-hair);
+    --m-item-gap: 1px;
+    --m-item-hover-bg: color-mix(in srgb, var(--text-primary) 6%, transparent);
+    --m-item-pin-tint: transparent;
+    --m-item-sel-tint: transparent;
+    --m-item-sel-base: var(--text-primary);
+    --m-item-sel-border: transparent;
+    --m-item-sel-bar: transparent;
+    --m-sel-ink: var(--bg-primary);
+    --m-sel-ink2: color-mix(in srgb, var(--bg-primary) 85%, var(--text-primary));
+    --m-sel-ink3: color-mix(in srgb, var(--bg-primary) 72%, var(--text-primary));
+    --m-sel-accent: var(--bg-primary);
+    --m-sel-glass: color-mix(in srgb, var(--bg-primary) 16%, transparent);
+    --m-sel-line: color-mix(in srgb, var(--bg-primary) 45%, transparent);
+    --m-sel-icon-bg: transparent;
+    --m-icon-bg: transparent;
+    --m-icon-shadow: inset 0 0 0 1px var(--m-hair);
+    --m-btn-bg: transparent;
+    --m-btn-border: var(--text-tertiary);
+    --m-primary-bg: var(--text-primary);
+    --m-primary-hover-bg: var(--text-secondary);
+    --m-primary-ink: var(--bg-primary);
+    --m-pill-border: var(--m-hair);
+    --m-active-bg: transparent;
+    --m-active-ink: var(--text-primary);
+    --m-active-shadow: inset 0 -2px 0 var(--text-primary);
+    --m-surface-bg: var(--bg-primary);
+    --m-surface-border: var(--text-tertiary);
+    --m-surface-shadow: 6px 6px 0 color-mix(in srgb, var(--text-primary) 10%, transparent);
+    --m-section-border: var(--m-hair);
+    --m-section-pad: var(--space-3);
+}
+
+/* Pinned rows in Mono get a typographic marker instead of a tint. */
+:where([data-morph="minimal-mono"]) .clip-item.pinned .clip-text::before {
+    content: "* ";
+    color: var(--warning);
+}
+
+/* ===== Neo-Brutal — thick ink outlines, hard offset shadows, loud flat colour ===== */
+[data-morph="neo-brutal"] {
+    --radius-sm: 0.25rem;
+    --radius-md: 0.375rem;
+    --radius-lg: 0.5rem;
+    --m-ink: var(--text-primary);
+    --m-hard: 3px 3px 0 var(--m-ink);
+
+    --m-app-bg:
+        radial-gradient(circle, color-mix(in srgb, var(--text-primary) 16%, transparent) 1px, transparent 1.5px) 0 0 / 12px 12px,
+        color-mix(in srgb, var(--bg-primary) 86%, var(--accent));
+    --m-app-border: var(--m-ink);
+    --m-bar-bg: var(--bg-secondary);
+    --m-bar-border: var(--m-ink);
+    --m-bar-bw: 2px;
+    --m-header-bg: var(--accent);
+    --m-header-ink: var(--on-accent);
+    --m-header-ink2: var(--on-accent);
+    --m-header-accent: var(--on-accent);
+    --m-header-hover: color-mix(in srgb, var(--on-accent) 20%, transparent);
+    --m-title-weight: 800;
+    --m-title-case: uppercase;
+    --m-title-tracking: 0.06em;
+    --m-pane-bg: var(--bg-secondary);
+    --m-list-pad: var(--space-2) var(--space-3) var(--space-3) var(--space-2);
+    --m-input-bg: var(--bg-secondary);
+    --m-input-border: var(--m-ink);
+    --m-input-radius: var(--radius-md);
+    --m-input-shadow: var(--m-hard);
+    --m-input-focus-border: var(--m-ink);
+    --m-input-focus-shadow: 3px 3px 0 var(--accent);
+    --m-item-bg: var(--bg-secondary);
+    --m-item-border: var(--m-ink);
+    --m-item-bw: 2px;
+    --m-item-shadow: var(--m-hard);
+    --m-item-gap: 0.625rem;
+    --m-item-hover-bg: var(--bg-secondary);
+    --m-item-hover-shadow: 5px 5px 0 var(--m-ink);
+    --m-item-hover-transform: translate(-2px, -2px);
+    --m-item-pin-tint: color-mix(in srgb, var(--warning) 28%, transparent);
+    --m-item-sel-tint: transparent;
+    --m-item-sel-base: color-mix(in srgb, var(--accent) 34%, var(--bg-secondary));
+    --m-item-sel-border: var(--m-ink);
+    --m-item-sel-shadow: 5px 5px 0 var(--m-ink);
+    --m-item-sel-transform: translate(-2px, -2px);
+    --m-item-sel-bar: transparent;
+    --m-icon-bg: color-mix(in srgb, var(--accent) 30%, var(--bg-secondary));
+    --m-icon-shadow: 0 0 0 2px var(--m-ink);
+    --m-btn-bg: var(--bg-secondary);
+    --m-btn-border: var(--m-ink);
+    --m-btn-shadow: var(--m-hard);
+    --m-btn-hover-bg: color-mix(in srgb, var(--warning) 30%, var(--bg-secondary));
+    --m-btn-active-shadow: 1px 1px 0 var(--m-ink);
+    --m-primary-shadow: 0 0 0 2px var(--m-ink), var(--m-hard);
+    --m-pill-bg: var(--bg-secondary);
+    --m-pill-border: var(--m-ink);
+    --m-pill-bw: 2px;
+    --m-pill-radius: var(--radius-sm);
+    --m-pill-active-shadow: 2px 2px 0 var(--m-ink);
+    --m-pill-active-border: var(--m-ink);
+    --m-active-bg: var(--accent);
+    --m-active-ink: var(--on-accent);
+    --m-active-label: var(--on-accent);
+    --m-active-shadow: inset 0 0 0 2px var(--m-ink);
+    --m-surface-bg: var(--bg-secondary);
+    --m-surface-border: var(--m-ink);
+    --m-surface-shadow: 6px 6px 0 var(--m-ink);
+    --m-section-bg: var(--bg-secondary);
+    --m-section-border: var(--m-ink);
+    --m-section-shadow: var(--m-hard);
+    --m-section-pad: var(--space-3);
+    --m-scroll-thumb: var(--text-primary);
+}
+
+:where([data-morph="neo-brutal"]) .clip-text {
+    font-weight: 500;
+}
+
+:where([data-morph="neo-brutal"]) :is(.modal:not(.settings-panel), .context-menu, .btn, .search-bar, .settings-section) {
+    border-width: 2px;
+}
+
+/* ===== Skew — slanted parallelograms; content is counter-skewed so text stays upright ===== */
+[data-morph="skew"] {
+    --radius-sm: 0.1875rem;
+    --radius-md: 0.25rem;
+    --radius-lg: 0.5rem;
+    --m-slant: skewX(-12deg);
+    --m-unslant: skewX(12deg);
+    --m-cut: 0.375rem;
+    --m-para: polygon(var(--m-cut) 0, 100% 0, calc(100% - var(--m-cut)) 100%, 0 100%);
+
+    --m-app-bg:
+        repeating-linear-gradient(115deg, color-mix(in srgb, var(--text-primary) 3%, transparent) 0 2px, transparent 2px 16px),
+        var(--bg-primary);
+    --m-header-bg:
+        linear-gradient(105deg, transparent 0 64%, color-mix(in srgb, var(--accent) 34%, transparent) 64% 70%, transparent 70% 73%, color-mix(in srgb, var(--accent) 20%, transparent) 73% 76%, transparent 76%),
+        var(--bg-secondary);
+    --m-title-weight: 800;
+    --m-title-case: uppercase;
+    --m-title-tracking: 0.08em;
+    --m-list-pad: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+    --m-input-bg: var(--bg-secondary);
+    --m-input-radius: var(--radius-sm);
+    --m-input-transform: var(--m-slant);
+    --m-input-content-transform: var(--m-unslant);
+    --m-item-bg: var(--bg-secondary);
+    --m-item-border: color-mix(in srgb, var(--text-primary) 10%, transparent);
+    --m-item-radius: var(--radius-sm);
+    --m-item-shadow: inset 4px 0 0 color-mix(in srgb, var(--accent) 45%, transparent), 0 2px 6px -2px color-mix(in srgb, black 30%, transparent);
+    --m-item-gap: 0.375rem;
+    --m-item-transform: var(--m-slant);
+    --m-item-content-transform: var(--m-unslant);
+    --m-item-hover-bg: color-mix(in srgb, var(--bg-secondary) 90%, var(--accent));
+    --m-item-hover-transform: translateX(4px) var(--m-slant);
+    --m-item-sel-tint: transparent;
+    --m-item-sel-base: linear-gradient(90deg, color-mix(in srgb, var(--accent) 30%, var(--bg-secondary)), var(--bg-secondary) 85%);
+    --m-item-sel-border: var(--accent);
+    --m-item-sel-shadow: inset 6px 0 0 var(--accent), 0 4px 12px -4px color-mix(in srgb, var(--accent) 55%, transparent);
+    --m-item-sel-transform: translateX(6px) var(--m-slant);
+    --m-item-sel-bar: transparent;
+    --m-icon-bg: color-mix(in srgb, var(--accent) 16%, transparent);
+    --m-btn-clip: var(--m-para);
+    --m-btn-radius: 0;
+    --m-btn-border: transparent;
+    --m-btn-bg: color-mix(in srgb, var(--bg-secondary) 85%, var(--text-primary));
+    --m-pill-bg: var(--bg-secondary);
+    --m-pill-border: transparent;
+    --m-pill-radius: 0;
+    --m-pill-clip: var(--m-para);
+    --m-tab-transform: var(--m-slant);
+    --m-tab-content-transform: var(--m-unslant);
+    --m-active-bg: linear-gradient(90deg, var(--accent) 0 3px, color-mix(in srgb, var(--accent) 22%, transparent) 3px);
+    --m-section-pad: var(--space-1) 0;
+}
+
+:where([data-morph="skew"]) :is(.pill, .btn) {
+    padding-inline: 0.75rem;
+}
+
+:where([data-morph="skew"]) .filter-pills {
+    gap: 0.0625rem;
+}
+
+/* ===== Mesh Gradient — a bold multi-colour mesh with solid cards and gradient rings ===== */
+[data-morph="gradient-mesh"] {
+    --radius-sm: 0.625rem;
+    --radius-md: 1rem;
+    --radius-lg: 1.25rem;
+    --m-card: color-mix(in srgb, var(--bg-secondary) 94%, transparent);
+    --m-spectrum: linear-gradient(120deg, var(--accent), var(--danger) 50%, var(--warning));
+
+    --m-app-bg:
+        var(--m-noise),
+        radial-gradient(at 0% 0%, color-mix(in srgb, var(--accent) 62%, transparent) 0, transparent 55%),
+        radial-gradient(at 100% 0%, color-mix(in srgb, var(--danger) 46%, transparent) 0, transparent 55%),
+        radial-gradient(at 100% 100%, color-mix(in srgb, var(--warning) 40%, transparent) 0, transparent 55%),
+        radial-gradient(at 0% 100%, color-mix(in srgb, var(--success) 44%, transparent) 0, transparent 55%),
+        var(--bg-primary);
+    --m-bar-bg: transparent;
+    --m-bar-border: color-mix(in srgb, var(--text-primary) 10%, transparent);
+    --m-title-weight: 700;
+    --m-pane-bg: var(--m-card);
+    --m-list-pad: var(--space-1) var(--space-2) var(--space-3) var(--space-3);
+    --m-input-bg: var(--m-card);
+    --m-input-border: transparent;
+    --m-input-radius: var(--radius-pill);
+    --m-input-shadow: 0 6px 18px -8px color-mix(in srgb, black 40%, transparent);
+    --m-item-bg: var(--m-card);
+    --m-item-shadow: 0 8px 20px -10px color-mix(in srgb, black 45%, transparent);
+    --m-item-gap: 0.5rem;
+    --m-item-hover-bg: var(--bg-secondary);
+    --m-item-sel-tint: color-mix(in srgb, var(--accent) 12%, transparent);
+    --m-item-sel-base: linear-gradient(var(--bg-secondary), var(--bg-secondary)) padding-box, var(--m-spectrum) border-box;
+    --m-item-sel-border: transparent;
+    --m-item-sel-shadow: 0 10px 26px -10px color-mix(in srgb, var(--accent) 65%, transparent);
+    --m-item-bw: 1.5px;
+    --m-item-sel-bar: transparent;
+    --m-icon-bg: linear-gradient(135deg, color-mix(in srgb, var(--accent) 28%, transparent), color-mix(in srgb, var(--danger) 20%, transparent));
+    --m-icon-radius: 0.6rem;
+    --m-btn-bg: var(--m-card);
+    --m-btn-border: transparent;
+    --m-btn-radius: var(--radius-pill);
+    --m-primary-bg: var(--m-spectrum);
+    --m-primary-hover-bg: var(--m-spectrum);
+    --m-primary-shadow: 0 6px 16px -6px color-mix(in srgb, var(--danger) 60%, transparent);
+    --m-pill-bg: var(--m-card);
+    --m-pill-border: transparent;
+    --m-active-bg: var(--m-card);
+    --m-active-shadow: inset 0 -2px 0 var(--accent);
+    --m-surface-bg: var(--bg-secondary);
+    --m-surface-border: transparent;
+    --m-section-bg: var(--m-card);
+    --m-section-pad: var(--space-3);
+}
+
+/* ===== Holographic — pearly backdrop, iridescent foil edges and sheen ===== */
+[data-morph="holographic"] {
+    --radius-sm: 0.5rem;
+    --radius-md: 0.75rem;
+    --radius-lg: 1rem;
+    --m-foil: linear-gradient(115deg, #ff7ad9, #9b8cff 25%, #5ee7ff 50%, #8dffb5 75%, #ffe27a);
+    --m-iris: linear-gradient(115deg, transparent 15%, rgba(255, 105, 220, 0.11) 32%, rgba(94, 231, 255, 0.11) 50%, rgba(255, 226, 122, 0.09) 68%, transparent 85%);
+    --m-pearl: color-mix(in srgb, var(--bg-secondary) 86%, transparent);
+
+    --m-app-bg:
+        linear-gradient(135deg, rgba(255, 122, 217, 0.12), rgba(94, 231, 255, 0.10) 40%, rgba(141, 255, 181, 0.08) 70%, rgba(255, 226, 122, 0.10)),
+        var(--bg-primary);
+    --m-bar-bg: linear-gradient(90deg, #ff7ad980, #5ee7ff80, #ffe27a80) bottom / 100% 1px no-repeat, var(--m-pearl);
+    --m-bar-border: transparent;
+    --m-pane-bg: var(--m-pearl);
+    --m-input-bg: linear-gradient(var(--bg-secondary), var(--bg-secondary)) padding-box, var(--m-foil) border-box;
+    --m-input-border: transparent;
+    --m-input-radius: var(--radius-pill);
+    --m-input-focus-border: transparent;
+    --m-input-focus-shadow: 0 0 14px -2px rgba(155, 140, 255, 0.6);
+    --m-item-bg: var(--m-pearl);
+    --m-item-border: color-mix(in srgb, var(--text-primary) 10%, transparent);
+    --m-item-sheen: var(--m-iris);
+    --m-item-gap: 0.375rem;
+    --m-item-hover-bg: linear-gradient(var(--bg-secondary), var(--bg-secondary)) padding-box, var(--m-foil) border-box;
+    --m-item-hover-border: transparent;
+    --m-item-sel-tint: transparent;
+    --m-item-sel-base: linear-gradient(color-mix(in srgb, var(--accent) 14%, var(--bg-secondary)), color-mix(in srgb, var(--accent) 14%, var(--bg-secondary))) padding-box, var(--m-foil) border-box;
+    --m-item-sel-border: transparent;
+    --m-item-sel-sheen: linear-gradient(115deg, transparent 5%, rgba(255, 105, 220, 0.18) 28%, rgba(94, 231, 255, 0.18) 50%, rgba(255, 226, 122, 0.15) 72%, transparent 95%);
+    --m-item-sel-shadow: 0 0 16px -3px rgba(155, 140, 255, 0.55), 0 0 22px -6px rgba(94, 231, 255, 0.45);
+    --m-item-bw: 1.5px;
+    --m-item-sel-bar: transparent;
+    --m-icon-bg: var(--m-iris), color-mix(in srgb, var(--text-primary) 7%, transparent);
+    --m-btn-bg: linear-gradient(var(--bg-secondary), var(--bg-secondary)) padding-box, var(--m-foil) border-box;
+    --m-btn-border: transparent;
+    --m-btn-hover-bg: var(--m-iris), var(--bg-secondary);
+    --m-btn-radius: var(--radius-pill);
+    --m-primary-bg: var(--m-foil);
+    --m-primary-hover-bg: var(--m-foil);
+    --m-primary-ink: #1a1030;
+    --m-pill-bg: var(--m-pearl);
+    --m-pill-border: color-mix(in srgb, var(--text-primary) 14%, transparent);
+    --m-pill-active-shadow: 0 0 10px -2px rgba(155, 140, 255, 0.6);
+    --m-active-bg: var(--m-iris), color-mix(in srgb, var(--accent) 16%, transparent);
+    --m-surface-bg: var(--m-iris), var(--bg-secondary);
+    --m-surface-border: color-mix(in srgb, var(--text-primary) 14%, transparent);
+    --m-surface-shadow: 0 0 30px -8px rgba(155, 140, 255, 0.45), var(--shadow-lg);
+    --m-section-bg: var(--m-iris), var(--m-pearl);
+    --m-section-border: color-mix(in srgb, var(--text-primary) 10%, transparent);
+    --m-section-pad: var(--space-3);
+}
+
+/* ===== Pixel — 8-bit: square corners, stepped pixel borders, dithering, inverted pick ===== */
+[data-morph="retro-pixel"] {
+    --radius-sm: 0;
+    --radius-md: 0;
+    --radius-lg: 0;
+    --radius-pill: 0;
+    --m-px-c: color-mix(in srgb, var(--text-primary) 55%, transparent);
+    --m-px: 0 -2px 0 0 var(--m-px-c), 0 2px 0 0 var(--m-px-c), -2px 0 0 0 var(--m-px-c), 2px 0 0 0 var(--m-px-c);
+    --m-px-ink: 0 -2px 0 0 var(--text-primary), 0 2px 0 0 var(--text-primary), -2px 0 0 0 var(--text-primary), 2px 0 0 0 var(--text-primary);
+    --m-px-drop: 4px 4px 0 0 color-mix(in srgb, black 35%, transparent);
+
+    --m-font: var(--font-mono);
+    --m-app-bg:
+        repeating-conic-gradient(color-mix(in srgb, var(--text-primary) 5%, transparent) 0 25%, transparent 0 50%) 0 0 / 4px 4px,
+        var(--bg-primary);
+    --m-app-border: var(--text-primary);
+    --m-bar-bg: var(--bg-secondary);
+    --m-bar-border: var(--text-primary);
+    --m-bar-bw: 2px;
+    --m-header-bg: var(--accent);
+    --m-header-ink: var(--on-accent);
+    --m-header-ink2: var(--on-accent);
+    --m-header-accent: var(--on-accent);
+    --m-header-hover: color-mix(in srgb, var(--on-accent) 22%, transparent);
+    --m-title-case: uppercase;
+    --m-title-tracking: 0.1em;
+    --m-title-weight: 700;
+    --m-pane-bg: var(--bg-secondary);
+    --m-list-pad: var(--space-2) var(--space-3) var(--space-2) var(--space-3);
+    --m-input-bg: var(--bg-secondary);
+    --m-input-border: transparent;
+    --m-input-radius: 0;
+    --m-input-shadow: var(--m-px-ink);
+    --m-input-focus-border: transparent;
+    --m-input-focus-shadow: 0 -2px 0 0 var(--accent), 0 2px 0 0 var(--accent), -2px 0 0 0 var(--accent), 2px 0 0 0 var(--accent);
+    --m-item-bg: var(--bg-secondary);
+    --m-item-radius: 0;
+    --m-item-shadow: var(--m-px);
+    --m-item-gap: 0.625rem;
+    --m-item-hover-bg: color-mix(in srgb, var(--bg-secondary) 85%, var(--accent));
+    --m-item-hover-shadow: var(--m-px-ink);
+    --m-item-pin-tint: color-mix(in srgb, var(--warning) 22%, transparent);
+    --m-item-sel-tint: transparent;
+    --m-item-sel-base: var(--accent);
+    --m-item-sel-border: transparent;
+    --m-item-sel-shadow: var(--m-px-ink), var(--m-px-drop);
+    --m-item-sel-bar: transparent;
+    --m-sel-ink: var(--on-accent);
+    --m-sel-ink2: var(--on-accent);
+    --m-sel-ink3: color-mix(in srgb, var(--on-accent) 80%, transparent);
+    --m-sel-accent: var(--on-accent);
+    --m-sel-glass: color-mix(in srgb, var(--on-accent) 18%, transparent);
+    --m-sel-line: color-mix(in srgb, var(--on-accent) 40%, transparent);
+    --m-sel-icon-bg: color-mix(in srgb, var(--on-accent) 18%, transparent);
+    --m-icon-bg: color-mix(in srgb, var(--text-primary) 10%, transparent);
+    --m-icon-radius: 0;
+    --m-btn-bg: var(--bg-secondary);
+    --m-btn-border: transparent;
+    --m-btn-radius: 0;
+    --m-btn-shadow: var(--m-px-ink);
+    --m-btn-active-shadow: var(--m-px);
+    --m-primary-shadow: var(--m-px-ink);
+    --m-pill-bg: var(--bg-secondary);
+    --m-pill-border: transparent;
+    --m-pill-radius: 0;
+    --m-pill-shadow: var(--m-px);
+    --m-pill-active-shadow: var(--m-px-ink);
+    --m-active-bg: var(--accent);
+    --m-active-ink: var(--on-accent);
+    --m-active-label: var(--on-accent);
+    --m-surface-bg: var(--bg-secondary);
+    --m-surface-border: transparent;
+    --m-surface-shadow: var(--m-px-ink), 6px 6px 0 0 color-mix(in srgb, black 40%, transparent);
+    --m-section-bg: var(--bg-secondary);
+    --m-section-shadow: var(--m-px);
+    --m-section-pad: var(--space-3);
+    --m-scroll-thumb: var(--text-tertiary);
+}
+
+:where([data-morph="retro-pixel"]) .filter-pills {
+    gap: 0.375rem;
+    padding-inline: 0.625rem;
+}
+
+:where([data-morph="retro-pixel"]) .pill {
+    padding: 0 0.4375rem;
+    font-size: var(--text-xs);
+}
+
+/* ===== Cyber Neon — dark grid, cut corners, neon edges and glow ===== */
+[data-morph="cyber"] {
+    --radius-sm: 0.125rem;
+    --radius-md: 0;
+    --radius-lg: 0.25rem;
+    --m-neon: color-mix(in srgb, var(--accent) 45%, transparent);
+    --m-cut: 0.5rem;
+    --m-corner: polygon(var(--m-cut) 0, 100% 0, 100% calc(100% - var(--m-cut)), calc(100% - var(--m-cut)) 100%, 0 100%, 0 var(--m-cut));
+    --m-scan: repeating-linear-gradient(0deg, color-mix(in srgb, var(--text-primary) 3%, transparent) 0 1px, transparent 1px 3px);
+
+    --m-app-bg:
+        linear-gradient(color-mix(in srgb, var(--accent) 9%, transparent) 1px, transparent 1px) 0 0 / 100% 18px,
+        linear-gradient(90deg, color-mix(in srgb, var(--accent) 9%, transparent) 1px, transparent 1px) 0 0 / 18px 100%,
+        radial-gradient(ellipse 90% 50% at 50% 110%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+        color-mix(in srgb, var(--bg-primary) 94%, black);
+    --m-app-border: var(--m-neon);
+    --m-bar-bg: color-mix(in srgb, var(--bg-primary) 90%, black);
+    --m-bar-border: var(--m-neon);
+    --m-bar-shadow: 0 1px 10px -2px var(--m-neon);
+    --m-header-accent: var(--accent);
+    --m-title-font: var(--font-mono);
+    --m-title-case: uppercase;
+    --m-title-tracking: 0.18em;
+    --m-title-weight: 700;
+    --m-title-glow: 0 0 8px var(--m-neon);
+    --m-pane-bg: color-mix(in srgb, var(--bg-primary) 88%, black);
+    --m-input-bg: color-mix(in srgb, var(--bg-primary) 80%, black);
+    --m-input-border: var(--m-neon);
+    --m-input-radius: 0;
+    --m-input-focus-shadow: 0 0 12px -2px var(--accent), inset 0 0 8px -4px var(--accent);
+    --m-item-bg: color-mix(in srgb, var(--bg-secondary) 82%, transparent);
+    --m-item-border: color-mix(in srgb, var(--accent) 26%, transparent);
+    --m-item-radius: 0;
+    --m-item-clip: var(--m-corner);
+    --m-item-sheen: var(--m-scan);
+    --m-item-gap: 0.375rem;
+    --m-item-hover-bg: color-mix(in srgb, var(--accent) 10%, var(--bg-secondary));
+    --m-item-hover-border: var(--m-neon);
+    --m-item-sel-tint: color-mix(in srgb, var(--accent) 16%, transparent);
+    --m-item-sel-border: var(--accent);
+    --m-item-sel-shadow: inset 0 0 16px -2px var(--m-neon), inset 0 0 0 1px var(--m-neon);
+    --m-item-sel-bar: var(--accent);
+    --m-item-bar-left: 0;
+    --m-item-bar-inset: 0.625rem;
+    --m-item-bar-radius: 0;
+    --m-sel-text-glow: 0 0 6px color-mix(in srgb, var(--accent) 50%, transparent);
+    --m-icon-bg: transparent;
+    --m-icon-shadow: inset 0 0 0 1px var(--m-neon);
+    --m-icon-radius: 0;
+    --m-btn-bg: transparent;
+    --m-btn-border: var(--m-neon);
+    --m-btn-radius: 0;
+    --m-btn-clip: polygon(0.375rem 0, 100% 0, 100% calc(100% - 0.375rem), calc(100% - 0.375rem) 100%, 0 100%, 0 0.375rem);
+    --m-btn-hover-bg: color-mix(in srgb, var(--accent) 14%, transparent);
+    --m-primary-shadow: 0 0 12px -2px var(--accent);
+    --m-pill-bg: transparent;
+    --m-pill-border: var(--m-neon);
+    --m-pill-radius: 0;
+    --m-pill-active-shadow: 0 0 10px -1px var(--accent);
+    --m-active-bg: color-mix(in srgb, var(--accent) 14%, transparent);
+    --m-active-shadow: inset 0 -2px 0 var(--accent), 0 6px 12px -8px var(--accent);
+    --m-surface-bg: var(--m-scan), color-mix(in srgb, var(--bg-primary) 88%, black);
+    --m-surface-border: var(--accent);
+    --m-surface-shadow: 0 0 24px -6px var(--accent), var(--shadow-lg);
+    --m-section-bg: color-mix(in srgb, var(--bg-secondary) 70%, transparent);
+    --m-section-border: color-mix(in srgb, var(--accent) 28%, transparent);
+    --m-section-pad: var(--space-3);
+    --m-scroll-thumb: var(--m-neon);
+}
+
+/* ===== Aqua Y2K — pinstripes and glossy jelly capsules ===== */
+[data-morph="y2k-aqua"] {
+    --radius-sm: 0.625rem;
+    --radius-md: 0.875rem;
+    --radius-lg: 1rem;
+    --m-gloss: linear-gradient(180deg, color-mix(in srgb, white 46%, transparent) 0%, color-mix(in srgb, white 14%, transparent) 50%, transparent 51%) 0 0 / 100% 100% no-repeat;
+    --m-gel: linear-gradient(180deg, color-mix(in srgb, var(--bg-secondary) 80%, white), var(--bg-secondary) 55%, color-mix(in srgb, var(--bg-secondary) 90%, white));
+    --m-gel-accent: linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, black) 0%, var(--accent) 55%, color-mix(in srgb, var(--accent) 78%, white) 100%);
+
+    --m-app-bg:
+        repeating-linear-gradient(0deg, color-mix(in srgb, var(--text-primary) 4%, transparent) 0 2px, transparent 2px 4px),
+        var(--bg-primary);
+    --m-bar-bg: linear-gradient(180deg, color-mix(in srgb, var(--bg-secondary) 75%, white), var(--bg-secondary) 50%, color-mix(in srgb, var(--bg-secondary) 92%, black) 51%, var(--bg-secondary));
+    --m-bar-border: color-mix(in srgb, black 25%, transparent);
+    --m-bar-shadow: inset 0 1px 0 color-mix(in srgb, white 35%, transparent);
+    --m-title-weight: 700;
+    --m-title-glow: 0 1px 1px color-mix(in srgb, var(--bg-primary) 70%, transparent);
+    --m-pane-bg: var(--bg-secondary);
+    --m-input-bg: color-mix(in srgb, var(--bg-primary) 90%, white);
+    --m-input-border: color-mix(in srgb, black 25%, transparent);
+    --m-input-radius: var(--radius-pill);
+    --m-input-shadow: inset 0 2px 4px color-mix(in srgb, black 25%, transparent);
+    --m-input-focus-shadow: inset 0 2px 4px color-mix(in srgb, black 25%, transparent), 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent);
+    --m-item-bg: var(--m-gel);
+    --m-item-border: color-mix(in srgb, black 18%, transparent);
+    --m-item-sheen: linear-gradient(180deg, color-mix(in srgb, white 22%, transparent), transparent 50%);
+    --m-item-shadow: 0 2px 4px color-mix(in srgb, black 18%, transparent), inset 0 1px 0 color-mix(in srgb, white 30%, transparent);
+    --m-item-gap: 0.375rem;
+    --m-item-hover-bg: linear-gradient(180deg, color-mix(in srgb, var(--bg-secondary) 70%, white), color-mix(in srgb, var(--bg-secondary) 92%, white));
+    --m-item-sel-tint: transparent;
+    --m-item-sel-base: var(--m-gel-accent);
+    --m-item-sel-sheen: var(--m-gloss);
+    --m-item-sel-border: color-mix(in srgb, var(--accent) 60%, black);
+    --m-item-sel-shadow: 0 3px 8px color-mix(in srgb, var(--accent) 50%, transparent), inset 0 1px 1px color-mix(in srgb, white 55%, transparent);
+    --m-item-sel-bar: transparent;
+    --m-sel-ink: var(--on-accent);
+    --m-sel-ink2: color-mix(in srgb, var(--on-accent) 92%, transparent);
+    --m-sel-ink3: color-mix(in srgb, var(--on-accent) 85%, transparent);
+    --m-sel-accent: var(--on-accent);
+    --m-sel-glass: color-mix(in srgb, var(--on-accent) 18%, transparent);
+    --m-sel-line: color-mix(in srgb, var(--on-accent) 40%, transparent);
+    --m-sel-icon-bg: color-mix(in srgb, var(--on-accent) 18%, transparent);
+    --m-icon-bg: var(--m-gloss), color-mix(in srgb, var(--accent) 30%, var(--bg-secondary));
+    --m-icon-radius: 50%;
+    --m-icon-shadow: inset 0 -1px 2px color-mix(in srgb, black 20%, transparent), 0 1px 2px color-mix(in srgb, black 20%, transparent);
+    --m-btn-bg: var(--m-gloss), var(--m-gel);
+    --m-btn-border: color-mix(in srgb, black 25%, transparent);
+    --m-btn-radius: var(--radius-pill);
+    --m-btn-shadow: 0 1px 3px color-mix(in srgb, black 25%, transparent);
+    --m-btn-hover-bg: var(--m-gloss), color-mix(in srgb, var(--bg-secondary) 85%, white);
+    --m-primary-bg: var(--m-gloss), var(--m-gel-accent);
+    --m-primary-hover-bg: var(--m-gloss), var(--accent);
+    --m-primary-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 55%, transparent);
+    --m-pill-bg: var(--m-gloss), var(--m-gel);
+    --m-pill-border: color-mix(in srgb, black 22%, transparent);
+    --m-pill-shadow: 0 1px 2px color-mix(in srgb, black 20%, transparent);
+    --m-pill-active-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 55%, transparent);
+    --m-active-bg: var(--m-gloss), color-mix(in srgb, var(--accent) 30%, transparent);
+    --m-active-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+    --m-surface-bg: var(--m-gel);
+    --m-surface-border: color-mix(in srgb, black 25%, transparent);
+    --m-surface-shadow: 0 12px 30px color-mix(in srgb, black 40%, transparent), inset 0 1px 0 color-mix(in srgb, white 30%, transparent);
+    --m-section-bg: var(--bg-secondary);
+    --m-section-border: color-mix(in srgb, black 15%, transparent);
+    --m-section-shadow: inset 0 1px 0 color-mix(in srgb, white 20%, transparent);
+    --m-section-pad: var(--space-3);
+    --m-scroll-thumb: color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+/* ───────────────────────── motion ───────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+    :where([data-morph]) .app::before {
+        animation: none !important;
+    }
+
+    :where([data-morph]:not([data-morph="none"])) :is(.clip-item, .snippet-item) {
+        transition: none;
+    }
+}

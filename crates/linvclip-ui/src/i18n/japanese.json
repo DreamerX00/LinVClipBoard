@@ -98,6 +98,40 @@
     "theme_system": "システム",
     "theme_catppuccin": "Catppuccin",
     "theme_classic": "クラシック",
+    "morph": {
+      "title": "スタイル",
+      "hint": "画面の質感。どのテーマとも組み合わせられます。",
+      "group_glass": "ガラスと光",
+      "group_soft": "ソフトと質感",
+      "group_clean": "クリーンとミニマル",
+      "group_bold": "大胆とグラフィック",
+      "group_retro": "レトロとスペシャル",
+      "none": "クラシック",
+      "glass": "ガラス",
+      "frosted": "すりガラス",
+      "liquid_glass": "リキッドグラス",
+      "lens": "レンズ",
+      "acrylic": "アクリル",
+      "mica": "マイカ",
+      "aurora": "オーロラ",
+      "clay": "クレイ",
+      "neu": "ニューモーフィズム",
+      "neu_inset": "ニューモーフィズム（凹）",
+      "skeuo": "スキューモーフィズム",
+      "metallic": "メタリック",
+      "paper": "ペーパー",
+      "flat": "フラット",
+      "outline": "ワイヤーフレーム",
+      "bento": "ベントー",
+      "minimal_mono": "モノ",
+      "neo_brutal": "ネオブルータリズム",
+      "skew": "スキュー",
+      "gradient_mesh": "メッシュグラデーション",
+      "holographic": "ホログラフィック",
+      "retro_pixel": "ピクセル",
+      "cyber": "サイバーネオン",
+      "y2k_aqua": "Y2K アクア"
+    },
     "accent_color": "アクセントカラー",
     "accent_auto": "自動（テーマのデフォルト）",
     "accent_custom": "カスタムカラー",
@@ -380,7 +414,17 @@
     "need_modifier": "Ctrl、Alt、Shift、Super のいずれかとキーを同時に押してください。",
     "unsupported_key": "そのキーは使用できません。英字、数字、F キー、スペースをお試しください。",
     "use_preset": "{keys} を使用",
-    "use_default": "既定に戻す"
+    "use_default": "既定に戻す",
+    "method_hook": "キーボードフック",
+    "method_hotkey": "システムホットキー",
+    "method_gnome": "GNOME キーボードショートカット",
+    "method_portal": "デスクトップポータル",
+    "method_manual": "手動設定",
+    "backend": "登録方法",
+    "backend_desc": "Linux でのショートカットの設定方法です。Wayland で動作しない場合はデスクトップポータルをお試しください。デスクトップが一度だけ確認を求めます。",
+    "backend_auto": "自動（推奨）",
+    "backend_desktop": "デスクトップのキーボード設定",
+    "backend_portal": "デスクトップポータル（GlobalShortcuts）"
   },
   "time": {
     "now": "今",
@@ -394,5 +438,8 @@
     "rich_text": "リッチテキスト",
     "files": "ファイル",
     "uri": "リンク"
+  },
+  "overlay": {
+    "passive_hint": "入力は引き続き Windows の検索に送られます。項目をクリックするか、ここで ↑ ↓ Enter Esc を使ってください。"
   }
 }

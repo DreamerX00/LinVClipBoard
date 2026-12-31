@@ -11,8 +11,13 @@
 //! * **GNOME** (X11 or Wayland): a GNOME custom keybinding that runs
 //!   `linvclip-ui --toggle`. Wayland does not let applications grab keys, so
 //!   the desktop has to own the binding.
-//! * **Other Wayland compositors**: nothing can be registered from here; the
-//!   status tells the user to bind `linvclip-ui --toggle` themselves.
+//! * **Other Wayland compositors** (KDE, Hyprland, …): the XDG desktop
+//!   portal's GlobalShortcuts interface — the desktop asks the user to
+//!   confirm the shortcut once and then reports every press. Without the
+//!   portal, the status tells the user to bind `linvclip-ui --toggle`.
+//!
+//! `ui.shortcut_backend` overrides the Linux choice: `"desktop"` always uses
+//! the desktop's own keybinding, `"portal"` always the portal (on GNOME too).
 
 use crate::overlay;
 use platform::shortcut::Shortcut;
@@ -27,7 +32,7 @@ pub struct ShortcutStatus {
     pub shortcut: String,
     /// Whether pressing it will open the overlay.
     pub registered: bool,
-    /// `"hook"`, `"hotkey"`, `"gnome"` or `"manual"`.
+    /// `"hook"`, `"hotkey"`, `"gnome"`, `"portal"` or `"manual"`.
     pub method: String,
     /// What went wrong, or what the user has to do, when not registered.
     pub message: Option<String>,
@@ -41,12 +46,18 @@ enum Active {
     /// Owned by the desktop environment; nothing to undo in this process.
     #[cfg(unix)]
     Desktop,
+    /// Bound through the desktop portal; dropping it releases the binding.
+    #[cfg(target_os = "linux")]
+    Portal(#[allow(dead_code)] crate::portal::PortalShortcut),
 }
 
 #[derive(Default)]
 pub struct ShortcutManager {
     active: Mutex<Option<Active>>,
     status: Mutex<Option<ShortcutStatus>>,
+    /// Bumped by every `apply`, so a portal answer that arrives after the
+    /// shortcut was changed again is discarded.
+    generation: std::sync::atomic::AtomicU64,
 }
 
 impl ShortcutManager {
@@ -75,8 +86,12 @@ pub fn apply(app: &AppHandle, text: &str) -> Result<ShortcutStatus, String> {
         let _ = app.global_shortcut().unregister(accelerator.as_str());
     }
     drop(previous); // dropping a hook uninstalls it
+    let generation = manager
+        .generation
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        + 1;
 
-    let (active, registered, method, message) = register(app, &shortcut);
+    let (active, registered, method, message) = register(app, &shortcut, generation);
 
     let status = ShortcutStatus {
         shortcut: shortcut.canonical(),
@@ -86,8 +101,13 @@ pub fn apply(app: &AppHandle, text: &str) -> Result<ShortcutStatus, String> {
     };
     *manager.active.lock().unwrap_or_else(|e| e.into_inner()) = active;
     *manager.status.lock().unwrap_or_else(|e| e.into_inner()) = Some(status.clone());
+    // Settings shows the status; a re-registration triggered by saving the
+    // config (not by `set_shortcut`) must reach it too.
+    let _ = tauri::Emitter::emit(app, "shortcut-status", status.clone());
     Ok(status)
 }
+
+type Registration = (Option<Active>, bool, &'static str, Option<String>);
 
 fn register_hotkey(app: &AppHandle, shortcut: &Shortcut) -> Result<Active, String> {
     let accelerator = shortcut.accelerator();
@@ -102,10 +122,7 @@ fn register_hotkey(app: &AppHandle, shortcut: &Shortcut) -> Result<Active, Strin
 }
 
 #[cfg(windows)]
-fn register(
-    app: &AppHandle,
-    shortcut: &Shortcut,
-) -> (Option<Active>, bool, &'static str, Option<String>) {
+fn register(app: &AppHandle, shortcut: &Shortcut, _generation: u64) -> Registration {
     use platform::windows::hotkey::HookHotkey;
 
     let install_hook = |app: &AppHandle| {
@@ -136,14 +153,39 @@ fn register(
 }
 
 #[cfg(unix)]
-fn register(
-    app: &AppHandle,
-    shortcut: &Shortcut,
-) -> (Option<Active>, bool, &'static str, Option<String>) {
+fn register(app: &AppHandle, shortcut: &Shortcut, generation: u64) -> Registration {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let backend = app.state::<overlay::OverlayState>().ui().shortcut_backend;
+    let use_portal = match backend.as_str() {
+        "portal" => true,
+        "desktop" => false,
+        // GNOME's own keybinding is proven and needs no confirmation dialog.
+        _ => wayland && !gnome::is_gnome(),
+    };
+
+    #[cfg(target_os = "linux")]
+    if use_portal {
+        return register_portal(app, shortcut, generation);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (use_portal, generation);
+
+    register_desktop(app, shortcut)
+}
+
+/// The desktop's own keybinding (GNOME), an X11 hotkey, or instructions.
+#[cfg(unix)]
+fn register_desktop(app: &AppHandle, shortcut: &Shortcut) -> Registration {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
 
     if gnome::is_gnome() {
-        return match gnome::bind(&gnome::Gsettings, shortcut, &toggle_command(), &gnome::binding_id()) {
+        return match gnome::bind(
+            &gnome::Gsettings,
+            shortcut,
+            &toggle_command(),
+            &gnome::binding_id(),
+            &gnome::TrayClaim::current(),
+        ) {
             Ok(()) => (Some(Active::Desktop), true, "gnome", None),
             Err(e) => (
                 None,
@@ -184,6 +226,75 @@ fn register(
             )),
         ),
     }
+}
+
+/// Bind the shortcut through the desktop portal. The desktop may first ask
+/// the user to confirm it, so the answer arrives later: until then the status
+/// says so, and when it comes the status is updated and announced with a
+/// `shortcut-status` event. If the portal fails, falls back to
+/// [`register_desktop`].
+#[cfg(target_os = "linux")]
+fn register_portal(app: &AppHandle, shortcut: &Shortcut, generation: u64) -> Registration {
+    // A GNOME keybinding left from the other method would toggle the
+    // overlay a second time on every press — open, then close at once.
+    if gnome::is_gnome() {
+        let _ = gnome::unbind(&gnome::Gsettings, &gnome::binding_id());
+        // GNOME Shell's own Super+V would still win over the portal's.
+        let _ = gnome::adjust_message_tray(
+            &gnome::Gsettings,
+            &shortcut.gtk_accelerator(),
+            &gnome::TrayClaim::current(),
+        );
+    }
+
+    let app = app.clone();
+    let requested = shortcut.clone();
+    tauri::async_runtime::spawn(async move {
+        let handle = app.clone();
+        let result = crate::portal::bind(&requested, move || {
+            let handle = handle.clone();
+            // Signals arrive on the D-Bus task; do window work elsewhere.
+            tauri::async_runtime::spawn(async move { overlay::toggle(&handle) });
+        })
+        .await;
+
+        let manager = app.state::<ShortcutManager>();
+        if manager.generation.load(std::sync::atomic::Ordering::SeqCst) != generation {
+            return; // the shortcut was changed meanwhile; drop this binding
+        }
+        let (active, registered, method, message) = match result {
+            Ok((binding, assigned)) => {
+                let message = (!assigned.eq_ignore_ascii_case(&requested.portal_trigger()))
+                    .then(|| format!("Your desktop assigned the shortcut: {assigned}"));
+                (Some(Active::Portal(binding)), true, "portal", message)
+            }
+            Err(e) => {
+                let (active, registered, method, fallback) = register_desktop(&app, &requested);
+                let message = match fallback {
+                    Some(m) => Some(format!("Desktop portal: {e}. {m}")),
+                    None if registered => None,
+                    None => Some(format!("Desktop portal: {e}")),
+                };
+                (active, registered, method, message)
+            }
+        };
+        let status = ShortcutStatus {
+            shortcut: requested.canonical(),
+            registered,
+            method: method.to_string(),
+            message,
+        };
+        *manager.active.lock().unwrap_or_else(|e| e.into_inner()) = active;
+        *manager.status.lock().unwrap_or_else(|e| e.into_inner()) = Some(status.clone());
+        let _ = tauri::Emitter::emit(&app, "shortcut-status", status);
+    });
+
+    (
+        None,
+        false,
+        "portal",
+        Some("Confirm the shortcut in the dialog your desktop shows.".to_string()),
+    )
 }
 
 /// The command a desktop keybinding has to run to toggle the overlay.
@@ -307,6 +418,50 @@ pub mod gnome {
         }
     }
 
+    /// Remembers whether this instance took Super+V away from GNOME Shell's
+    /// notification list, so that only that instance ever gives it back.
+    ///
+    /// Without it, *any* LinVClipBoard process bound to another shortcut —
+    /// a second test instance, an old build — restored the shell default
+    /// and so handed Super+V back to the notification list while the real
+    /// instance was still bound to it: pressing Super+V then opened the
+    /// notification list (showing e.g. "LinVClipBoard is ready") instead of
+    /// the clipboard.
+    pub struct TrayClaim {
+        /// Present while this instance holds Super+V.
+        pub marker: std::path::PathBuf,
+        /// Versions before the marker existed took the key without leaving
+        /// one; the default instance may still give such a key back.
+        pub legacy: bool,
+    }
+
+    impl TrayClaim {
+        /// The claim of the running instance, kept in its config directory.
+        pub fn current() -> Self {
+            let marker =
+                shared::config::AppConfig::config_path().with_file_name("gnome-super-v-claimed");
+            Self {
+                marker,
+                legacy: shared::config::instance_suffix().is_empty(),
+            }
+        }
+
+        fn claimed(&self) -> bool {
+            self.marker.exists()
+        }
+
+        fn set_claimed(&self, claimed: bool) {
+            if claimed {
+                if let Some(dir) = self.marker.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = std::fs::write(&self.marker, b"");
+            } else {
+                let _ = std::fs::remove_file(&self.marker);
+            }
+        }
+    }
+
     /// Create or update the custom keybinding `id` so that `shortcut` runs
     /// `command`.
     pub fn bind(
@@ -314,10 +469,50 @@ pub mod gnome {
         shortcut: &Shortcut,
         command: &str,
         id: &str,
+        claim: &TrayClaim,
     ) -> Result<(), String> {
         let path = format!("{CUSTOM_ROOT}/{id}/");
         let accelerator = shortcut.gtk_accelerator();
+        adjust_message_tray(runner, &accelerator, claim)?;
 
+        let schema = format!("{CUSTOM_BINDING}:{path}");
+        runner.run(&["set", &schema, "name", &quote("LinVClipBoard")])?;
+        runner.run(&["set", &schema, "command", &quote(command)])?;
+        runner.run(&["set", &schema, "binding", &quote(&accelerator)])?;
+
+        // Register the entry in the list last, once it is fully defined.
+        let mut list = parse_strv(&runner.run(&["get", MEDIA_KEYS, "custom-keybindings"])?);
+        if !list.contains(&path) {
+            list.push(path);
+            runner.run(&["set", MEDIA_KEYS, "custom-keybindings", &format_strv(&list)])?;
+        }
+        Ok(())
+    }
+
+    /// Remove the custom keybinding `id`, if it exists.
+    pub fn unbind(runner: &dyn Runner, id: &str) -> Result<(), String> {
+        let path = format!("{CUSTOM_ROOT}/{id}/");
+        let list = parse_strv(&runner.run(&["get", MEDIA_KEYS, "custom-keybindings"])?);
+        if !list.contains(&path) {
+            return Ok(());
+        }
+        let kept: Vec<String> = list.into_iter().filter(|p| *p != path).collect();
+        runner.run(&["set", MEDIA_KEYS, "custom-keybindings", &format_strv(&kept)])?;
+        let schema = format!("{CUSTOM_BINDING}:{path}");
+        for key in ["name", "command", "binding"] {
+            let _ = runner.run(&["reset", &schema, key]);
+        }
+        Ok(())
+    }
+
+    /// Take Super+V from GNOME Shell's notification list when `accelerator`
+    /// is Super+V; give it back when this instance took it earlier and the
+    /// shortcut is now something else.
+    pub fn adjust_message_tray(
+        runner: &dyn Runner,
+        accelerator: &str,
+        claim: &TrayClaim,
+    ) -> Result<(), String> {
         // GNOME Shell's own Super+V binding wins over a custom one, so it
         // has to give the key up; Super+M keeps opening the notification list.
         if accelerator.eq_ignore_ascii_case("<Super>v") {
@@ -330,25 +525,17 @@ pub mod gnome {
             if kept.len() != current.len() {
                 runner.run(&["set", SHELL_KEYS, MESSAGE_TRAY, &format_strv(&kept)])?;
             }
-        } else if let Ok(current) = runner.run(&["get", SHELL_KEYS, MESSAGE_TRAY]) {
+            claim.set_claimed(true);
+        } else if claim.claimed() || claim.legacy {
             // Moving away from Super+V: give the key back if we took it
             // (only Super+M left means the default lost exactly Super+V).
-            let current = parse_strv(&current);
-            if current.len() == 1 && current[0].eq_ignore_ascii_case("<Super>m") {
-                let _ = runner.run(&["reset", SHELL_KEYS, MESSAGE_TRAY]);
+            if let Ok(current) = runner.run(&["get", SHELL_KEYS, MESSAGE_TRAY]) {
+                let current = parse_strv(&current);
+                if current.len() == 1 && current[0].eq_ignore_ascii_case("<Super>m") {
+                    let _ = runner.run(&["reset", SHELL_KEYS, MESSAGE_TRAY]);
+                }
             }
-        }
-
-        let schema = format!("{CUSTOM_BINDING}:{path}");
-        runner.run(&["set", &schema, "name", &quote("LinVClipBoard")])?;
-        runner.run(&["set", &schema, "command", &quote(command)])?;
-        runner.run(&["set", &schema, "binding", &quote(&accelerator)])?;
-
-        // Register the entry in the list last, once it is fully defined.
-        let mut list = parse_strv(&runner.run(&["get", MEDIA_KEYS, "custom-keybindings"])?);
-        if !list.contains(&path) {
-            list.push(path);
-            runner.run(&["set", MEDIA_KEYS, "custom-keybindings", &format_strv(&list)])?;
+            claim.set_claimed(false);
         }
         Ok(())
     }
@@ -390,6 +577,20 @@ pub mod gnome {
             }
         }
 
+        /// A claim marker in a fresh temporary directory.
+        fn claim_in(name: &str, legacy: bool) -> TrayClaim {
+            let dir = std::env::temp_dir().join(format!(
+                "linvclip-claim-{}-{}",
+                std::process::id(),
+                name
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            TrayClaim {
+                marker: dir.join("claimed"),
+                legacy,
+            }
+        }
+
         const LIST_KEY: &str = "org.gnome.settings-daemon.plugins.media-keys custom-keybindings";
         const TRAY_KEY: &str = "org.gnome.shell.keybindings toggle-message-tray";
 
@@ -405,6 +606,7 @@ pub mod gnome {
 
         #[test]
         fn bind_adds_entry_once_and_keeps_existing_bindings() {
+            let claim = claim_in("entry", true);
             let fake = Fake::default();
             fake.values
                 .borrow_mut()
@@ -416,6 +618,7 @@ pub mod gnome {
                 &shortcut,
                 "/usr/bin/linvclip-ui --toggle",
                 "linvclipboard",
+                &claim,
             )
             .unwrap();
             bind(
@@ -423,6 +626,7 @@ pub mod gnome {
                 &shortcut,
                 "/usr/bin/linvclip-ui --toggle",
                 "linvclipboard",
+                &claim,
             )
             .unwrap();
 
@@ -442,6 +646,7 @@ pub mod gnome {
 
         #[test]
         fn super_v_is_taken_from_the_shell_and_given_back() {
+            let claim = claim_in("give-back", false);
             let fake = Fake::default();
             fake.values
                 .borrow_mut()
@@ -452,6 +657,7 @@ pub mod gnome {
                 &Shortcut::parse("Super+V").unwrap(),
                 "x --toggle",
                 "linvclipboard",
+                &claim,
             )
             .unwrap();
             assert_eq!(fake.values.borrow()[TRAY_KEY], "['<Super>m']");
@@ -462,13 +668,63 @@ pub mod gnome {
                 &Shortcut::parse("Ctrl+/").unwrap(),
                 "x --toggle",
                 "linvclipboard",
+                &claim,
             )
             .unwrap();
             assert!(!fake.values.borrow().contains_key(TRAY_KEY));
+            assert!(!claim.marker.exists());
+        }
+
+        #[test]
+        fn unbind_removes_only_our_entry() {
+            let claim = claim_in("unbind", false);
+            let fake = Fake::default();
+            fake.values
+                .borrow_mut()
+                .insert(LIST_KEY.into(), "['/other/custom0/']".into());
+            let shortcut = Shortcut::parse("Ctrl+/").unwrap();
+            bind(&fake, &shortcut, "x --toggle", "linvclipboard", &claim).unwrap();
+
+            unbind(&fake, "linvclipboard").unwrap();
+            assert_eq!(
+                parse_strv(&fake.values.borrow()[LIST_KEY]),
+                vec!["/other/custom0/".to_string()]
+            );
+            // Nothing to do the second time.
+            unbind(&fake, "linvclipboard").unwrap();
+        }
+
+        #[test]
+        fn an_instance_that_never_took_super_v_does_not_give_it_back() {
+            // The real instance holds Super+V; a second (test) instance bound
+            // to another key must not hand Super+V back to the shell.
+            let holder = claim_in("holder", true);
+            let other = claim_in("other", false);
+            let fake = Fake::default();
+            fake.values
+                .borrow_mut()
+                .insert(TRAY_KEY.into(), "['<Super>v', '<Super>m']".into());
+
+            let super_v = Shortcut::parse("Super+V").unwrap();
+            bind(&fake, &super_v, "a --toggle", "linvclipboard", &holder).unwrap();
+            let ctrl_slash = Shortcut::parse("Ctrl+/").unwrap();
+            bind(
+                &fake,
+                &ctrl_slash,
+                "b --toggle",
+                "linvclipboard-test",
+                &other,
+            )
+            .unwrap();
+
+            assert_eq!(fake.values.borrow()[TRAY_KEY], "['<Super>m']");
+            assert!(holder.marker.exists());
+            assert!(!fake.log.borrow().iter().any(|l| l.starts_with("reset")));
         }
 
         #[test]
         fn a_user_customised_tray_binding_is_left_alone() {
+            let claim = claim_in("customised", true);
             let fake = Fake::default();
             fake.values
                 .borrow_mut()
@@ -478,6 +734,7 @@ pub mod gnome {
                 &Shortcut::parse("Ctrl+/").unwrap(),
                 "x --toggle",
                 "linvclipboard",
+                &claim,
             )
             .unwrap();
             assert_eq!(fake.values.borrow()[TRAY_KEY], "['<Super>n']");

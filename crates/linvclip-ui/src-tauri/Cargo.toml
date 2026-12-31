@@ -39,3 +39,8 @@ tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
 arboard = { version = "3", features = ["wayland-data-control"] }
+
+# The XDG desktop portal (GlobalShortcuts) for the Wayland global shortcut.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+futures-util = { version = "0.3", default-features = false }

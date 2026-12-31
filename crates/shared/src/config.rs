@@ -95,6 +95,13 @@ pub struct UiConfig {
     /// Global shortcut to toggle the overlay (e.g. "Ctrl+/").
     #[serde(default = "default_shortcut")]
     pub shortcut: String,
+    /// How the shortcut is registered on Linux desktops where applications
+    /// cannot grab keys themselves (Wayland, and GNOME in general):
+    /// `"auto"` — a GNOME custom keybinding on GNOME, the desktop portal
+    /// elsewhere; `"desktop"` — always the desktop's own keybinding;
+    /// `"portal"` — always the XDG GlobalShortcuts portal.
+    #[serde(default = "default_shortcut_backend")]
+    pub shortcut_backend: String,
     /// UI language code: "en", "pt", etc.
     #[serde(default = "default_language")]
     pub language: String,
@@ -107,6 +114,11 @@ pub struct UiConfig {
     /// Accent color override: "auto" (use theme default) or a hex string like "#818cf8".
     #[serde(default = "default_accent_color")]
     pub accent_color: String,
+    /// Surface style ("morphism") applied on top of the colour theme:
+    /// "none" (the classic look), "glass", "clay", "neu", … See
+    /// `crates/linvclip-ui/src/styles/morphism.css` for the full list.
+    #[serde(default = "default_morphism")]
+    pub morphism: String,
     /// Number of recent items to show in the system tray menu (3–15).
     #[serde(default = "default_tray_items")]
     pub tray_items: u32,
@@ -144,12 +156,23 @@ fn default_zoom() -> u32 {
     100
 }
 
+/// `ui.shortcut_backend` values.
+pub const SHORTCUT_BACKENDS: &[&str] = &["auto", "desktop", "portal"];
+
+fn default_shortcut_backend() -> String {
+    "auto".to_string()
+}
+
 fn default_window_position() -> String {
     "mouse".to_string()
 }
 
 fn default_accent_color() -> String {
     "auto".to_string()
+}
+
+fn default_morphism() -> String {
+    "none".to_string()
 }
 
 fn default_tray_items() -> u32 {
@@ -188,10 +211,12 @@ impl Default for AppConfig {
                 window_width: 420,
                 window_height: 520,
                 shortcut: default_shortcut(),
+                shortcut_backend: default_shortcut_backend(),
                 language: "en".to_string(),
                 zoom: 100,
                 window_position: "mouse".to_string(),
                 accent_color: "auto".to_string(),
+                morphism: default_morphism(),
                 tray_items: 5,
                 hide_on_blur: true,
                 auto_paste: true,
@@ -397,6 +422,7 @@ expiry_days = 30
     #[test]
     fn gif_section_is_optional() {
         let cfg: AppConfig = toml::from_str(MINIMAL).unwrap();
+        assert_eq!(cfg.ui.shortcut_backend, "auto");
         assert_eq!(cfg.gif, GifConfig::default());
         assert_eq!(cfg.gif.api_key, None);
     }
@@ -436,6 +462,20 @@ expiry_days = 30
         assert!(cfg.ui.auto_paste);
         assert_eq!(cfg.ui.config_version, 0);
         assert_eq!(cfg.ui.shortcut, default_shortcut());
+    }
+
+    #[test]
+    fn morphism_defaults_to_none_when_missing() {
+        // Config files written before the style setting existed must load.
+        let cfg: AppConfig = toml::from_str(MINIMAL).unwrap();
+        assert_eq!(cfg.ui.morphism, "none");
+        assert_eq!(AppConfig::default().ui.morphism, "none");
+
+        let text = MINIMAL.replace("theme = \"auto\"", "theme = \"auto\"\nmorphism = \"glass\"");
+        let cfg: AppConfig = toml::from_str(&text).unwrap();
+        assert_eq!(cfg.ui.morphism, "glass");
+        let back: AppConfig = toml::from_str(&toml::to_string_pretty(&cfg).unwrap()).unwrap();
+        assert_eq!(back.ui.morphism, "glass");
     }
 
     #[test]

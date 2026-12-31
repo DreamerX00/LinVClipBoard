@@ -98,6 +98,40 @@
     "theme_system": "सिस्टम",
     "theme_catppuccin": "Catppuccin",
     "theme_classic": "क्लासिक",
+    "morph": {
+      "title": "शैली",
+      "hint": "सतहें कैसी दिखें। हर थीम के साथ काम करती है।",
+      "group_glass": "काँच और रोशनी",
+      "group_soft": "नरम और स्पर्शनीय",
+      "group_clean": "साफ़ और न्यूनतम",
+      "group_bold": "बोल्ड और ग्राफ़िक",
+      "group_retro": "रेट्रो और विशेष",
+      "none": "क्लासिक",
+      "glass": "काँच",
+      "frosted": "धुंधला काँच",
+      "liquid_glass": "तरल काँच",
+      "lens": "लेंस",
+      "acrylic": "ऐक्रेलिक",
+      "mica": "माइका",
+      "aurora": "ऑरोरा",
+      "clay": "क्ले",
+      "neu": "न्यूमॉर्फ़िक",
+      "neu_inset": "न्यूमॉर्फ़िक (धँसा)",
+      "skeuo": "स्क्यूओमॉर्फ़िक",
+      "metallic": "धात्विक",
+      "paper": "काग़ज़",
+      "flat": "फ़्लैट",
+      "outline": "वायरफ़्रेम",
+      "bento": "बेंटो",
+      "minimal_mono": "मोनो",
+      "neo_brutal": "नियो-ब्रूटल",
+      "skew": "तिरछा",
+      "gradient_mesh": "मेश ग्रेडिएंट",
+      "holographic": "होलोग्राफ़िक",
+      "retro_pixel": "पिक्सेल",
+      "cyber": "साइबर नियॉन",
+      "y2k_aqua": "Y2K एक्वा"
+    },
     "accent_color": "एक्सेंट रंग",
     "accent_auto": "ऑटो (थीम डिफ़ॉल्ट)",
     "accent_custom": "कस्टम रंग",
@@ -380,7 +414,17 @@
     "need_modifier": "Ctrl, Alt, Shift या Super के साथ कोई कुंजी दबाएँ।",
     "unsupported_key": "यह कुंजी इस्तेमाल नहीं हो सकती। कोई अक्षर, अंक, F-कुंजी या Space आज़माएँ।",
     "use_preset": "{keys} इस्तेमाल करें",
-    "use_default": "डिफ़ॉल्ट पर रीसेट करें"
+    "use_default": "डिफ़ॉल्ट पर रीसेट करें",
+    "method_hook": "कीबोर्ड हुक",
+    "method_hotkey": "सिस्टम हॉटकी",
+    "method_gnome": "GNOME कीबोर्ड शॉर्टकट",
+    "method_portal": "डेस्कटॉप पोर्टल",
+    "method_manual": "मैन्युअल सेटअप",
+    "backend": "पंजीकरण विधि",
+    "backend_desc": "Linux पर शॉर्टकट कैसे सेट होता है। अगर Wayland पर काम न करे, तो डेस्कटॉप पोर्टल आज़माएँ: आपका डेस्कटॉप एक बार शॉर्टकट की पुष्टि करने को कहेगा।",
+    "backend_auto": "स्वचालित (अनुशंसित)",
+    "backend_desktop": "डेस्कटॉप कीबोर्ड सेटिंग्स",
+    "backend_portal": "डेस्कटॉप पोर्टल (GlobalShortcuts)"
   },
   "time": {
     "now": "अभी",
@@ -394,5 +438,8 @@
     "rich_text": "रिच टेक्स्ट",
     "files": "फ़ाइलें",
     "uri": "लिंक"
+  },
+  "overlay": {
+    "passive_hint": "टाइपिंग अब भी Windows Search में जाती है। किसी आइटम पर क्लिक करें, या यहाँ ↑ ↓ Enter Esc का उपयोग करें।"
   }
 }

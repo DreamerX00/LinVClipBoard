@@ -3,6 +3,7 @@
 //! notification, and on Windows the Win+V keyboard hook and focus handling).
 
 mod error;
+pub mod placement;
 pub mod shortcut;
 mod traits;
 

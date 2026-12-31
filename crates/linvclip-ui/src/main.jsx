@@ -11,6 +11,8 @@ import "./styles/base.css";
 import "./styles/list.css";
 import "./styles/pickers.css";
 import "./styles/overlays.css";
+// Surface styles (html[data-morph]); last, so it wins ties with the rules above.
+import "./styles/morphism.css";
 
 // Platform-specific CSS hooks (window chrome differs between Windows and Linux).
 document.documentElement.dataset.platform = /Windows/i.test(navigator.userAgent) ? "windows" : "linux";

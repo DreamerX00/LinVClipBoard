@@ -1,6 +1,7 @@
 pub mod focus;
 pub mod hotkey;
 pub mod input;
+pub mod passive;
 pub mod service;
 pub mod watcher;
 

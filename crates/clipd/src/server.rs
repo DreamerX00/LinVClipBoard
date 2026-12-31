@@ -198,7 +198,7 @@ fn handle_request(ctx: &Context, request: IpcRequest) -> IpcResponse {
             Err(e) => fail("Remove tag failed", e),
         },
         IpcRequest::GetConfig => IpcResponse::Config(config_snapshot(&ctx.config)),
-        IpcRequest::SaveConfig { config: new_config } => save_config(ctx, new_config),
+        IpcRequest::SaveConfig { config: new_config } => save_config(ctx, *new_config),
         IpcRequest::ListSnippets { folder } => match db.list_snippets(folder.as_deref()) {
             Ok(snippets) => IpcResponse::Snippets(snippets),
             Err(e) => fail("List snippets failed", e),

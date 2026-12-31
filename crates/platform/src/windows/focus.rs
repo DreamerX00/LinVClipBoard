@@ -3,7 +3,10 @@
 //! The overlay has to give focus back to the app the user was typing in
 //! before it sends Ctrl+V, exactly like the built-in Win+V panel does.
 
-use windows_sys::Win32::Foundation::{CloseHandle, HWND};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, POINT, RECT};
+use windows_sys::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows_sys::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
     PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -12,9 +15,13 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, KEYEVENTF_KEYUP, VK_LWIN, VK_RWIN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsWindow,
-    SetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    BringWindowToTop, GetClassNameW, GetClientRect, GetForegroundWindow, GetWindowRect,
+    GetWindowThreadProcessId, IsWindow, IsWindowVisible, SetForegroundWindow, SetWindowPos,
+    ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SW_SHOWNOACTIVATE,
 };
+
+use crate::placement::Rect;
 
 /// An opaque window handle that is safe to store and send between threads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +35,11 @@ impl WindowHandle {
     /// Wrap a raw `HWND` value (e.g. from Tauri's `window.hwnd()`).
     pub fn from_raw(raw: isize) -> Self {
         Self(raw)
+    }
+
+    /// The raw `HWND` value.
+    pub fn raw(self) -> isize {
+        self.0
     }
 }
 
@@ -196,5 +208,91 @@ pub fn bring_to_front(window: WindowHandle) -> bool {
             AttachThreadInput(ours, theirs, 0);
         }
         GetForegroundWindow() == hwnd
+    }
+}
+
+fn rect(r: RECT) -> Rect {
+    Rect {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+    }
+}
+
+/// Screen rectangle of `window`, in physical pixels.
+pub fn window_rect(window: WindowHandle) -> Option<Rect> {
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    // SAFETY: `r` is a valid out pointer; an invalid handle makes the call fail.
+    (unsafe { GetWindowRect(window.hwnd(), &mut r) } != 0).then(|| rect(r))
+}
+
+/// Screen rectangle of the client area of `window` (the web view, without
+/// any shadow or border), in physical pixels. Hidden windows yield `None`.
+pub fn client_rect_on_screen(window: WindowHandle) -> Option<Rect> {
+    let hwnd = window.hwnd();
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    let mut origin = POINT { x: 0, y: 0 };
+    // SAFETY: valid out pointers; the calls fail cleanly on a bad handle.
+    unsafe {
+        if IsWindowVisible(hwnd) == 0
+            || GetClientRect(hwnd, &mut r) == 0
+            || ClientToScreen(hwnd, &mut origin) == 0
+        {
+            return None;
+        }
+    }
+    Some(Rect {
+        left: origin.x,
+        top: origin.y,
+        right: origin.x + r.right,
+        bottom: origin.y + r.bottom,
+    })
+}
+
+/// Work area (monitor minus taskbar) of the monitor that holds most of `area`.
+pub fn work_area(area: Rect) -> Option<Rect> {
+    let r = RECT {
+        left: area.left,
+        top: area.top,
+        right: area.right,
+        bottom: area.bottom,
+    };
+    // SAFETY: `info.cbSize` is set as the API requires; the monitor handle
+    // comes straight from MonitorFromRect.
+    unsafe {
+        let monitor = MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        (GetMonitorInfoW(monitor, &mut info) != 0).then(|| rect(info.rcWork))
+    }
+}
+
+/// Show `window` at the top of the always-on-top band *without* activating
+/// it: the foreground window (and its keyboard focus) stays where it is.
+///
+/// Used for the overlay over the taskbar Search: Search closes as soon as it
+/// loses the foreground, taking the search box the user wants to paste into
+/// with it. The window should also carry `WS_EX_NOACTIVATE` (Tauri's
+/// `set_focusable(false)`) so that nothing activates it later.
+///
+/// Call it on the thread that owns `window` (the UI thread).
+pub fn show_without_activating(window: WindowHandle) -> bool {
+    let hwnd = window.hwnd();
+    // SAFETY: the handle is validated first; the other calls take plain values.
+    unsafe {
+        if IsWindow(hwnd) == 0 {
+            return false;
+        }
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        ) != 0
     }
 }

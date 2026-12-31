@@ -142,6 +142,27 @@ impl Shortcut {
 
     /// GNOME / GTK accelerator spelling, e.g. `<Control><Shift>v`, `<Super>v`,
     /// `<Control>slash`.
+    /// The shortcut as a `preferred_trigger` for the XDG desktop portal's
+    /// GlobalShortcuts interface (the freedesktop "shortcuts" format):
+    /// `LOGO+v`, `CTRL+SHIFT+v`, `ALT+space`.
+    pub fn portal_trigger(&self) -> String {
+        let mut parts: Vec<String> = [
+            (self.ctrl, "CTRL"),
+            (self.alt, "ALT"),
+            (self.shift, "SHIFT"),
+            (self.superkey, "LOGO"),
+        ]
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, name)| name.to_string())
+        .collect();
+        // The key part is an XKB keysym name, the same as in a GTK accelerator.
+        let accelerator = self.gtk_accelerator();
+        let key = accelerator.rsplit('>').next().unwrap_or_default();
+        parts.push(key.to_string());
+        parts.join("+")
+    }
+
     pub fn gtk_accelerator(&self) -> String {
         let mut out = String::new();
         for (on, name) in [
@@ -247,6 +268,16 @@ fn parse_key(part: &str) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portal_triggers_use_the_freedesktop_format() {
+        let trigger = |s: &str| Shortcut::parse(s).unwrap().portal_trigger();
+        assert_eq!(trigger("Super+V"), "LOGO+v");
+        assert_eq!(trigger("Ctrl+Shift+V"), "CTRL+SHIFT+v");
+        assert_eq!(trigger("Alt+Space"), "ALT+space");
+        assert_eq!(trigger("Ctrl+/"), "CTRL+slash");
+        assert_eq!(trigger("Ctrl+Alt+F10"), "CTRL+ALT+F10");
+    }
 
     #[test]
     fn parses_the_two_defaults() {

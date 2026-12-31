@@ -4,6 +4,22 @@ All notable changes to this project are documented here. Versions follow
 [SemVer](https://semver.org/); release artifacts are published on the
 [Releases](https://github.com/DreamerX00/LinVClipBoard/releases) page.
 
+## [Unreleased]
+
+### 🎨 Surface styles
+
+- **24 "morphism" surface styles, separate from the colour theme.** Settings → Appearance → Style: Glass, Frosted, Liquid Glass, Lens, Acrylic, Mica, Aurora, Clay, Neumorphism, Neumorphism Inset, Skeuomorphism, Metallic, Paper, Flat, Wireframe, Bento, Minimal Mono, Neubrutalism, Skew, Gradient Mesh, Holographic, Retro Pixel, Cyber and Y2K Aqua. Every style works with every colour theme, light or dark. Each card in the picker is a live preview. `ui.morphism = "none"` keeps the classic look.
+
+### 🪟 Windows
+
+- **Win+V over the taskbar Search no longer closes Search.** Over Search or Start, the overlay now opens beside the flyout without taking the focus (`WS_EX_NOACTIVATE`, `SW_SHOWNOACTIVATE`). Clicks on it, and ↑ ↓ PgUp PgDn Enter Esc, are taken by low-level hooks and replayed in the UI, so the search box keeps focus and a pick is pasted straight into it. A click elsewhere, or Search closing, closes the overlay. If the flyout would hide more than a quarter of the overlay, it falls back to the previous behaviour.
+
+### 🐧 Linux
+
+- **Super+V opens the clipboard on every workspace (GNOME Wayland).** An overlay left mapped on another workspace was re-presented without an activation token, so GNOME showed "LinVClipBoard is ready" instead. It is now re-mapped, which puts it on the current workspace with focus.
+- **Super+V no longer drifts back to GNOME's notification list.** Any LinVClipBoard process bound to a different shortcut (a second instance, an old build) reset `toggle-message-tray`. Super+V then opened the notification list while the clipboard was still bound to it. Only the instance that took the key gives it back now.
+- **Global shortcut through the desktop portal.** New setting: Settings → Keyboard → Registration method (`ui.shortcut_backend`). It uses the XDG GlobalShortcuts portal (GNOME 48+, KDE, Hyprland…) and is the default on non-GNOME Wayland. GNOME keeps its custom keybinding unless you choose the portal.
+
 ## [3.4.1] - 2026-12-30
 
 ### ✨ UI Sharpness & Polish

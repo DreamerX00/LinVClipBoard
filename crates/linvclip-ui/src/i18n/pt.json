@@ -98,6 +98,40 @@
     "theme_system": "Sistema",
     "theme_catppuccin": "Catppuccin",
     "theme_classic": "Clássico",
+    "morph": {
+      "title": "Estilo",
+      "hint": "Aparência das superfícies. Combina com qualquer tema.",
+      "group_glass": "Vidro e Luz",
+      "group_soft": "Suave e Tátil",
+      "group_clean": "Limpo e Minimalista",
+      "group_bold": "Ousado e Gráfico",
+      "group_retro": "Retrô e Especial",
+      "none": "Clássico",
+      "glass": "Vidro",
+      "frosted": "Fosco",
+      "liquid_glass": "Vidro Líquido",
+      "lens": "Lente",
+      "acrylic": "Acrílico",
+      "mica": "Mica",
+      "aurora": "Aurora",
+      "clay": "Argila",
+      "neu": "Neumórfico",
+      "neu_inset": "Neu Baixo-relevo",
+      "skeuo": "Esqueumórfico",
+      "metallic": "Metálico",
+      "paper": "Papel",
+      "flat": "Plano",
+      "outline": "Aramado",
+      "bento": "Bento",
+      "minimal_mono": "Mono",
+      "neo_brutal": "Neobrutalista",
+      "skew": "Inclinado",
+      "gradient_mesh": "Malha de Gradiente",
+      "holographic": "Holográfico",
+      "retro_pixel": "Pixel",
+      "cyber": "Neon Cyber",
+      "y2k_aqua": "Aqua Y2K"
+    },
     "accent_color": "Cor de Destaque",
     "accent_auto": "Auto (padrão do tema)",
     "accent_custom": "Cor personalizada",
@@ -380,7 +414,17 @@
     "need_modifier": "Segure Ctrl, Alt, Shift ou Super junto com uma tecla.",
     "unsupported_key": "Essa tecla não pode ser usada. Tente uma letra, dígito, tecla F ou Espaço.",
     "use_preset": "Usar {keys}",
-    "use_default": "Restaurar padrão"
+    "use_default": "Restaurar padrão",
+    "method_hook": "gancho de teclado",
+    "method_hotkey": "atalho do sistema",
+    "method_gnome": "atalho de teclado do GNOME",
+    "method_portal": "portal da área de trabalho",
+    "method_manual": "configuração manual",
+    "backend": "Método de registro",
+    "backend_desc": "Como o atalho é configurado no Linux. Se não funcionar no Wayland, experimente o portal da área de trabalho: o sistema pede uma vez para você confirmar o atalho.",
+    "backend_auto": "Automático (recomendado)",
+    "backend_desktop": "Configurações de teclado do sistema",
+    "backend_portal": "Portal da área de trabalho (GlobalShortcuts)"
   },
   "time": {
     "now": "agora",
@@ -394,5 +438,8 @@
     "rich_text": "Texto formatado",
     "files": "Arquivos",
     "uri": "Link"
+  },
+  "overlay": {
+    "passive_hint": "A digitação continua indo para a Pesquisa do Windows. Clique em um item ou use ↑ ↓ Enter Esc aqui."
   }
 }

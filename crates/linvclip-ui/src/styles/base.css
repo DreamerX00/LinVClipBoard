@@ -1084,3 +1084,15 @@ select.input option {
         background: var(--bg-glass-active);
     }
 }
+
+/* Windows, over the taskbar Search: the overlay has no keyboard focus (see
+   overlay.rs `show_over_shell_popup`), so say where typing goes. */
+.passive-hint {
+    flex-shrink: 0;
+    padding: 0.375rem 0.75rem;
+    font-size: 0.75rem;
+    line-height: 1.35;
+    color: var(--text-secondary);
+    background: color-mix(in srgb, var(--accent) 12%, var(--bg-secondary));
+    border-top: 1px solid var(--border);
+}

@@ -386,6 +386,55 @@ describe("App – settings are one source of truth", () => {
         expect(saved.storage).toEqual(CONFIG.storage);
     });
 
+    it("applies the configured surface style as html[data-morph], defaulting to none", async () => {
+        // CONFIG predates the setting, like an old config file.
+        await renderLoaded();
+        await waitFor(() => expect(document.documentElement).toHaveAttribute("data-morph", "none"));
+    });
+
+    it("applies a stored surface style on start", async () => {
+        installBackend({ config: { ...CONFIG, ui: { ...CONFIG.ui, morphism: "clay" } } });
+        await renderLoaded();
+        await waitFor(() => expect(document.documentElement).toHaveAttribute("data-morph", "clay"));
+        expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+    });
+
+    it("switches the surface style from the Style section, by click and by arrow keys", async () => {
+        await renderLoaded();
+        fireEvent.click(screen.getByRole("button", { name: en.settings.title }));
+        fireEvent.click(screen.getByRole("tab", { name: en.settings.tab_appearance }));
+
+        const group = screen.getByRole("radiogroup", { name: en.settings.morph.title });
+        const radios = within(group).getAllByRole("radio");
+        expect(radios.length).toBeGreaterThanOrEqual(23);
+        // Each card carries a live preview styled by the same data-morph rules.
+        expect(group.querySelectorAll(".morph-swatch[data-morph]")).toHaveLength(radios.length);
+        const classic = within(group).getByRole("radio", { name: en.settings.morph.none });
+        expect(classic).toHaveAttribute("aria-checked", "true");
+        expect(classic).toHaveAttribute("tabindex", "0");
+        expect(radios.filter((r) => r.tabIndex === 0)).toHaveLength(1);
+
+        fireEvent.click(within(group).getByRole("radio", { name: en.settings.morph.glass }));
+        expect(document.documentElement).toHaveAttribute("data-morph", "glass");
+        expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+        const glass = within(group).getByRole("radio", { name: en.settings.morph.glass });
+        expect(glass).toHaveAttribute("aria-checked", "true");
+        expect(classic).toHaveAttribute("aria-checked", "false");
+
+        glass.focus();
+        fireEvent.keyDown(glass, { key: "ArrowRight" });
+        const frosted = within(group).getByRole("radio", { name: en.settings.morph.frosted });
+        expect(frosted).toHaveAttribute("aria-checked", "true");
+        expect(document.activeElement).toBe(frosted);
+        expect(document.documentElement).toHaveAttribute("data-morph", "frosted");
+
+        await waitFor(() => expect(calls("save_config").length).toBeGreaterThan(0));
+        const saved = calls("save_config").pop().config;
+        expect(saved.ui.morphism).toBe("frosted");
+        expect(saved.ui.theme).toBe("dark");
+        expect(saved.future_field).toEqual({ keep: true });
+    });
+
     it("keeps the root font size on whole pixels at any zoom (no subpixel blur)", async () => {
         installBackend({ config: { ...CONFIG, ui: { ...CONFIG.ui, zoom: 120 } } });
         await renderLoaded();
@@ -419,5 +468,44 @@ describe("App – image thumbnails", () => {
         await act(async () => { events["clipboard-updated"]?.({ payload: 6 }); });
         await waitFor(() => expect(calls("get_items").length).toBeGreaterThan(fetchesBefore));
         expect(calls("get_image_base64")).toHaveLength(1);
+    });
+});
+
+describe("App – passive overlay and the shortcut method", () => {
+    it("shows the passive hint only while shown without focus, and replays forwarded keys", async () => {
+        await renderLoaded();
+        await act(async () => { events["overlay-shown"]?.({ payload: { passive: true } }); });
+        expect(await screen.findByText(en.overlay.passive_hint)).toBeInTheDocument();
+
+        // The backend forwards the navigation keys its hook swallowed.
+        await waitFor(() => expect(selectedRow()).toBe(rows()[0]));
+        await act(async () => { events["overlay-remote-input"]?.({ payload: { kind: "key", key: "ArrowDown" } }); });
+        await waitFor(() => expect(selectedRow()).toBe(rows()[1]));
+        await act(async () => { events["overlay-remote-input"]?.({ payload: { kind: "key", key: "Enter" } }); });
+        await waitFor(() => expect(calls("paste_item")).toEqual([{ id: ITEMS[1].id }]));
+
+        await act(async () => { events["overlay-shown"]?.({ payload: { passive: false } }); });
+        await waitFor(() => expect(screen.queryByText(en.overlay.passive_hint)).not.toBeInTheDocument());
+    });
+
+    it("lets Linux users pick the portal and follows the late shortcut-status answer", async () => {
+        await renderLoaded();
+        fireEvent.click(screen.getByRole("button", { name: en.settings.title }));
+        fireEvent.click(screen.getByRole("tab", { name: en.settings.tab_keyboard }));
+        const select = await screen.findByLabelText(en.shortcut.backend);
+        expect(select).toHaveValue("auto");
+
+        fireEvent.change(select, { target: { value: "portal" } });
+        await waitFor(() => expect(calls("save_config").length).toBeGreaterThan(0));
+        expect(calls("save_config").pop().config.ui.shortcut_backend).toBe("portal");
+
+        await act(async () => {
+            events["shortcut-status"]?.({
+                payload: { shortcut: "Ctrl+/", registered: true, method: "portal", message: null },
+            });
+        });
+        expect(
+            await screen.findByText(`${en.shortcut.method}: ${en.shortcut.method_portal}`)
+        ).toBeInTheDocument();
     });
 });

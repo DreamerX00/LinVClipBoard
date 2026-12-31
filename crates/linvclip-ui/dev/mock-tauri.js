@@ -8,6 +8,7 @@
  * URL parameters (all optional):
  *   theme=dark|light|catppuccin-latte|…   ui.theme in the mock config
  *   accent=%23f472b6                       ui.accent_color
+ *   morph=glass|clay|neu|…                 ui.morphism (surface style)
  *   zoom=80|100|150                        ui.zoom
  *   lang=en|pt|ja|hi                       ui.language
  *   os=linux|windows                       get_platform_info().os
@@ -174,6 +175,7 @@ const state = {
             zoom: parseInt(params.get("zoom") || "100", 10),
             window_position: "mouse",
             accent_color: params.get("accent") || "auto",
+            morphism: params.get("morph") || "none",
             tray_items: 5,
             hide_on_blur: true,
             auto_paste: true,

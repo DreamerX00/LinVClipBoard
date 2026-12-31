@@ -30,6 +30,8 @@ export const PREVIEW_WIDTH_LIMITS = { min: 250, max: 600 };
 const DEFAULT_UI = {
     theme: "dark",
     accent_color: "auto",
+    morphism: "none",
+    shortcut_backend: "auto",
     zoom: ZOOM_DEFAULT,
     language: "en",
     window_width: 420,
@@ -40,7 +42,7 @@ const DEFAULT_UI = {
     auto_paste: true,
 };
 
-const CACHED_FIELDS = ["theme", "accent_color", "zoom", "language", "window_width", "window_height"];
+const CACHED_FIELDS = ["theme", "accent_color", "morphism", "zoom", "language", "window_width", "window_height"];
 
 const DEFAULT_PREFS = { showPreview: false, previewWidth: 380 };
 
@@ -105,10 +107,16 @@ function contrastOn(hex) {
 
 const ACCENT_VARS = ["--accent", "--accent-hover", "--accent-active", "--accent-glow", "--border-focus", "--bg-selected", "--on-accent"];
 
-/** The one place that writes theme, accent and zoom to the document. */
-function applyAppearance({ theme, accent_color: accent, zoom }) {
+/** Surface style for `html[data-morph]`; anything unexpected falls back to "none". */
+export function resolveMorphism(morphism) {
+    return typeof morphism === "string" && /^[a-z0-9-]{1,32}$/.test(morphism) ? morphism : "none";
+}
+
+/** The one place that writes theme, surface style, accent and zoom to the document. */
+function applyAppearance({ theme, morphism, accent_color: accent, zoom }) {
     const root = document.documentElement;
     root.setAttribute("data-theme", resolveTheme(theme));
+    root.setAttribute("data-morph", resolveMorphism(morphism));
 
     if (accent && accent !== "auto" && /^#[0-9a-f]{6}$/i.test(accent)) {
         root.style.setProperty("--accent", accent);
@@ -176,7 +184,7 @@ export function ConfigProvider({ children }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [configLang]);
 
-    // Theme / accent / zoom → DOM, and the fast-start cache. A layout effect,
+    // Theme / style / accent / zoom → DOM, and the fast-start cache. A layout effect,
     // so the very first paint already has the (cached) theme.
     useLayoutEffect(() => {
         applyAppearance(ui);

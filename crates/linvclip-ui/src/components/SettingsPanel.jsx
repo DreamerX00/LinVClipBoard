@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback, useId } from "react";
+import { useState, useEffect, useCallback, useId, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "../i18n/index.jsx";
 import { useKeybindings, KEYBINDING_ACTIONS, eventToCombo } from "../contexts/KeybindingContext.jsx";
 import { useConfig, clampZoom, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, WINDOW_LIMITS, PREVIEW_WIDTH_LIMITS } from "../contexts/ConfigContext.jsx";
@@ -52,6 +53,18 @@ const THEME_GROUPS = [
     },
 ];
 
+/* Surface styles ("morphism"), applied as html[data-morph] next to the colour
+   theme. The look of each one lives in styles/morphism.css. */
+export const MORPH_GROUPS = [
+    { labelKey: "settings.morph.group_glass", styles: ["glass", "frosted", "liquid-glass", "lens", "acrylic", "mica", "aurora"] },
+    { labelKey: "settings.morph.group_soft",  styles: ["clay", "neu", "neu-inset", "skeuo", "metallic", "paper"] },
+    { labelKey: "settings.morph.group_clean", styles: ["none", "flat", "outline", "bento", "minimal-mono"] },
+    { labelKey: "settings.morph.group_bold",  styles: ["neo-brutal", "skew", "gradient-mesh", "holographic"] },
+    { labelKey: "settings.morph.group_retro", styles: ["retro-pixel", "cyber", "y2k-aqua"] },
+];
+
+const morphLabelKey = (id) => `settings.morph.${id.replace(/-/g, "_")}`;
+
 const ACCENT_PRESETS = [
     { color: "#818cf8", name: "Indigo" },
     { color: "#8b5cf6", name: "Purple" },
@@ -75,6 +88,82 @@ function Section({ title, children }) {
         <section className="settings-section">
             <h3 className="section-label">{title}</h3>
             {children}
+        </section>
+    );
+}
+
+/** A miniature window (bar, search field, a selected and a plain row) that the
+    data-morph rules in morphism.css style exactly like the real app. */
+function MorphMini({ id }) {
+    return (
+        <span className="morph-swatch" data-morph={id} aria-hidden="true">
+            <span className="morph-mini">
+                <span className="morph-mini-bar"><span className="morph-mini-dot" /><span className="morph-mini-line" /></span>
+                <span className="morph-mini-input" />
+                <span className="morph-mini-item is-sel"><span className="morph-mini-icon" /><span className="morph-mini-line" /></span>
+                <span className="morph-mini-item"><span className="morph-mini-icon" /><span className="morph-mini-line morph-mini-line-short" /></span>
+            </span>
+        </span>
+    );
+}
+
+/** One radiogroup over every style: arrow keys move and select, Tab enters
+    and leaves at the checked card (roving tabindex). */
+function MorphPicker({ value, onChange }) {
+    const { t } = useTranslation();
+    const titleId = useId();
+    const refs = useRef(new Map());
+    const all = MORPH_GROUPS.flatMap((g) => g.styles);
+    const current = all.includes(value) ? value : "none";
+
+    const onKeyDown = (e) => {
+        const i = all.indexOf(current);
+        let next = null;
+        if (e.key === "ArrowRight" || e.key === "ArrowDown") next = all[(i + 1) % all.length];
+        else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = all[(i - 1 + all.length) % all.length];
+        else if (e.key === "Home") next = all[0];
+        else if (e.key === "End") next = all[all.length - 1];
+        if (!next) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onChange(next);
+        refs.current.get(next)?.focus();
+    };
+
+    return (
+        <section className="settings-section">
+            <h3 className="section-label" id={titleId}>{t("settings.morph.title")}</h3>
+            <p className="setting-hint">{t("settings.morph.hint")}</p>
+            <div className="morph-groups" role="radiogroup" aria-labelledby={titleId} onKeyDown={onKeyDown}>
+                {MORPH_GROUPS.map((group) => (
+                    <div key={group.labelKey} className="theme-group" role="group" aria-labelledby={`${titleId}-${group.labelKey}`}>
+                        <div className="theme-group-label" id={`${titleId}-${group.labelKey}`}>{t(group.labelKey)}</div>
+                        <div className="theme-grid morph-grid">
+                            {group.styles.map((id) => {
+                                const active = current === id;
+                                const label = t(morphLabelKey(id));
+                                return (
+                                    <button
+                                        key={id}
+                                        ref={(el) => { if (el) refs.current.set(id, el); else refs.current.delete(id); }}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={active}
+                                        tabIndex={active ? 0 : -1}
+                                        title={label}
+                                        data-morph-option={id}
+                                        className={`theme-card morph-card${active ? " theme-card-active" : ""}`}
+                                        onClick={() => onChange(id)}
+                                    >
+                                        <MorphMini id={id} />
+                                        <span className="theme-card-name">{label}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                ))}
+            </div>
         </section>
     );
 }
@@ -181,6 +270,9 @@ function Keys({ shortcut, os }) {
 
 /* ── global shortcut ──────────────────────────────────────────────────── */
 
+/** `ui.shortcut_backend` values (Linux): how the shortcut is registered. */
+const SHORTCUT_BACKENDS = ["auto", "desktop", "portal"];
+
 /**
  * The OS-level shortcut that opens the overlay: current value and whether it
  * is actually registered, a recorder, and a one-click Win+V / Super+V preset
@@ -188,7 +280,7 @@ function Keys({ shortcut, os }) {
  */
 function GlobalShortcut({ onCapturingChange }) {
     const { t } = useTranslation();
-    const { updateUi } = useConfig();
+    const { ui, updateUi } = useConfig();
     const [status, setStatus] = useState(null);
     const [platform, setPlatform] = useState(null);
     const [recording, setRecording] = useState(false);
@@ -198,13 +290,27 @@ function GlobalShortcut({ onCapturingChange }) {
 
     useEffect(() => {
         let cancelled = false;
+        let unlisten;
         invoke("get_shortcut_status")
             .then((s) => { if (!cancelled && s) setStatus(s); })
             .catch((err) => { if (!cancelled) setError(String(err)); });
         invoke("get_platform_info")
             .then((p) => { if (!cancelled && p) setPlatform(p); })
             .catch(() => {});
-        return () => { cancelled = true; };
+        // The desktop portal answers once the user has confirmed the
+        // shortcut in the desktop's own dialog, long after `set_shortcut`.
+        Promise.resolve(listen("shortcut-status", (event) => {
+            if (event?.payload) setStatus(event.payload);
+        }))
+            .then((fn) => {
+                if (cancelled) fn?.();
+                else unlisten = fn;
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+            unlisten?.();
+        };
     }, []);
 
     useEffect(() => {
@@ -283,7 +389,9 @@ function GlobalShortcut({ onCapturingChange }) {
             </div>
 
             {status?.registered && status.method && !recording && (
-                <p className="setting-hint">{t("shortcut.method")}: {status.method}</p>
+                <p className="setting-hint">
+                    {t("shortcut.method")}: {t(`shortcut.method_${status.method}`)}
+                </p>
             )}
             {status?.message && !recording && (
                 <div className={status.registered ? "inline-note" : "inline-error"} role={status.registered ? "note" : "alert"}>
@@ -328,6 +436,27 @@ function GlobalShortcut({ onCapturingChange }) {
                     </button>
                 )}
             </div>
+
+            {os === "linux" && (
+                <Row label={t("shortcut.backend")} hint={t("shortcut.backend_desc")} htmlFor="settings-shortcut-backend" stacked>
+                    <select
+                        id="settings-shortcut-backend"
+                        className="input"
+                        value={ui.shortcut_backend || "auto"}
+                        disabled={busy || recording}
+                        onChange={(e) => {
+                            setError(null);
+                            // Saving the config re-registers the shortcut;
+                            // the result arrives as a `shortcut-status` event.
+                            updateUi({ shortcut_backend: e.target.value });
+                        }}
+                    >
+                        {SHORTCUT_BACKENDS.map((value) => (
+                            <option key={value} value={value}>{t(`shortcut.backend_${value}`)}</option>
+                        ))}
+                    </select>
+                </Row>
+            )}
         </Section>
     );
 }
@@ -519,6 +648,8 @@ function SettingsPanel({ onClose }) {
                     </div>
                 ))}
             </Section>
+
+            <MorphPicker value={ui.morphism} onChange={(id) => updateUi({ morphism: id })} />
 
             <Section title={t("settings.accent_color")}>
                 <div className="accent-presets" role="radiogroup" aria-label={t("settings.accent_color")}>

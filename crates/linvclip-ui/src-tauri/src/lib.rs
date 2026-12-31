@@ -11,6 +11,8 @@ mod control;
 mod daemon;
 mod gif;
 mod overlay;
+#[cfg(target_os = "linux")]
+mod portal;
 mod shortcut;
 
 #[derive(Serialize, Deserialize)]
@@ -552,7 +554,9 @@ async fn get_config() -> Result<AppConfig, String> {
 
 async fn save_config_to_daemon(config: AppConfig) -> Result<String, String> {
     let socket = AppConfig::socket_path();
-    let request = IpcRequest::SaveConfig { config };
+    let request = IpcRequest::SaveConfig {
+        config: Box::new(config),
+    };
 
     match send_request(&socket, &request).await {
         Ok(IpcResponse::Ok { message }) => Ok(message),
@@ -577,7 +581,9 @@ async fn save_config(config: AppConfig, app: tauri::AppHandle) -> Result<String,
     };
 
     let state = app.state::<overlay::OverlayState>();
-    let shortcut_changed = state.ui().shortcut != ui.shortcut;
+    let previous = state.ui();
+    let shortcut_changed =
+        previous.shortcut != ui.shortcut || previous.shortcut_backend != ui.shortcut_backend;
     state.set_ui(ui.clone());
     if shortcut_changed {
         // An invalid shortcut is reported by `set_shortcut`; here the rest

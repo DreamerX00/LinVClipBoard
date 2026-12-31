@@ -173,7 +173,11 @@ pub enum IpcRequest {
     /// Get the current daemon/app configuration.
     GetConfig,
     /// Save updated configuration.
-    SaveConfig { config: crate::config::AppConfig },
+    /// Boxed: the config is far larger than every other request, and every
+    /// `IpcRequest` would otherwise be that size. Serialized identically.
+    SaveConfig {
+        config: Box<crate::config::AppConfig>,
+    },
     /// List snippets, optionally filtered by folder.
     ListSnippets { folder: Option<String> },
     /// Search snippets by query.
