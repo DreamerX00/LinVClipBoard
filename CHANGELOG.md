@@ -4,7 +4,7 @@ All notable changes to this project are documented here. Versions follow
 [SemVer](https://semver.org/); release artifacts are published on the
 [Releases](https://github.com/DreamerX00/LinVClipBoard/releases) page.
 
-## [Unreleased]
+## [3.5.0] - 2026-12-31
 
 ### 🎨 Surface styles
 

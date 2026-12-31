@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           linvclipboard
-Version:        3.4.1
+Version:        3.5.0
 Release:        1%{?dist}
 Summary:        Clipboard history manager for Linux (Win+V equivalent)
 License:        MIT
@@ -74,6 +74,8 @@ systemctl --user --no-ask-password disable clipd.service 2>/dev/null || true
 %{_datadir}/icons/hicolor/128x128/apps/linvclipboard.png
 
 %changelog
+* Thu Dec 31 2026 LinVClipBoard Contributors <noreply@linvclipboard.dev> - 3.5.0-1
+- Windows passive Search overlay, Wayland GlobalShortcuts portal & workspace fix, and 24 morphism styles
 * Wed Dec 30 2026 LinVClipBoard Contributors <noreply@linvclipboard.dev> - 3.4.1-1
 - UI sharpness, draggable dialogs & overlay z-order fixes
 * Tue Dec 29 2026 LinVClipBoard Contributors <noreply@linvclipboard.dev> - 3.4.0-1
